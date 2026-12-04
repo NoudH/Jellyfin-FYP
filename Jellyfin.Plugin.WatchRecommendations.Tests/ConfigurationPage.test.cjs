@@ -6,7 +6,11 @@ const vm = require('node:vm');
 
 const pagePath = path.join(__dirname, '../Jellyfin.Plugin.WatchRecommendations/Configuration/ConfigurationPage.html');
 const pageHtml = fs.readFileSync(pagePath, 'utf8');
-const script = pageHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+const projectPath = path.join(__dirname, '../Jellyfin.Plugin.WatchRecommendations/Jellyfin.Plugin.WatchRecommendations.csproj');
+const projectFile = fs.readFileSync(projectPath, 'utf8');
+const controllerPath = path.join(__dirname, '../Jellyfin.Plugin.WatchRecommendations/Configuration/ConfigurationPage.js');
+const script = fs.readFileSync(controllerPath, 'utf8')
+    .replace(/^export default class ConfigurationPage/m, 'class ConfigurationPage') + '\nConfigurationPage;';
 const fieldIds = [
     'similarityWeight',
     'ratingWeight',
@@ -15,6 +19,12 @@ const fieldIds = [
     'recentHistoryBoost',
     'recentHistoryBoostDecayDays'
 ];
+
+test('loads page logic through the Jellyfin plugin controller instead of inline scripts', () => {
+    assert.match(pageHtml, /data-controller="__plugin\/Jellyfin\.Plugin\.WatchRecommendations\.Configuration\.ConfigurationPage\.js"/);
+    assert.doesNotMatch(pageHtml, /<script(?:\s|>)/i);
+    assert.match(projectFile, /<EmbeddedResource Include="Configuration\\ConfigurationPage\.js"\s*\/>/);
+});
 
 function runPage(getPluginConfiguration, pageInitiallyAvailable = true, updatePluginConfiguration = async () => {}) {
     const inputs = Object.fromEntries(fieldIds.map(id => {
@@ -29,25 +39,13 @@ function runPage(getPluginConfiguration, pageInitiallyAvailable = true, updatePl
     const status = { textContent: '' };
     const submitButton = { disabled: false };
     let page = pageInitiallyAvailable ? createPage() : null;
-    let observerCallback;
-    let observerDisconnected = false;
     let submitHandler;
 
-    vm.runInNewContext(script, {
-        document: {
-            documentElement: {},
-            querySelector: () => page
-        },
+    const ConfigurationPage = vm.runInNewContext(script, {
         ApiClient: { getPluginConfiguration, updatePluginConfiguration },
-        MutationObserver: function (callback) {
-            observerCallback = callback;
-            return {
-                observe() {},
-                disconnect() { observerDisconnected = true; }
-            };
-        },
         console: { warn() {} }
     });
+    if (page) new ConfigurationPage(page);
 
     return {
         inputs,
@@ -56,9 +54,8 @@ function runPage(getPluginConfiguration, pageInitiallyAvailable = true, updatePl
         submit: event => submitHandler(event ?? { preventDefault() {} }),
         attachPage() {
             page = createPage();
-            observerCallback();
-        },
-        observerDisconnected: () => observerDisconnected
+            new ConfigurationPage(page);
+        }
     };
 
     function createPage() {
@@ -68,13 +65,16 @@ function runPage(getPluginConfiguration, pageInitiallyAvailable = true, updatePl
             },
             querySelector: () => submitButton
         };
-        return {
+        const settings = {
             dataset: {},
             querySelector(selector) {
                 if (selector === '.wr-settings-form') return form;
                 if (selector === '.wr-settings-status') return status;
                 return inputs[selector.slice(1)];
             }
+        };
+        return {
+            querySelector: selector => selector === '.wr-settings' ? settings : null
         };
     }
 }
@@ -106,7 +106,7 @@ test('keeps defaults visible when settings cannot be loaded', async () => {
     assert.match(page.status.textContent, /Could not load settings/);
 });
 
-test('waits for the embedded page to enter the document before initializing', async () => {
+test('initializes against the view passed by Jellyfin when the controller loads', async () => {
     let configurationRequests = 0;
     const page = runPage(async () => {
         configurationRequests++;
@@ -119,7 +119,6 @@ test('waits for the embedded page to enter the document before initializing', as
     page.attachPage();
     assert.deepEqual(page.values(), ['75', '15', '10', '3', '25', '180']);
     assert.equal(configurationRequests, 1);
-    assert.equal(page.observerDisconnected(), true);
 
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(page.values(), ['40', '15', '10', '3', '25', '180']);
