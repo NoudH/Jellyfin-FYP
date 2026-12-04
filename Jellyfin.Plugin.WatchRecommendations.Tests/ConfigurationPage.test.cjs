@@ -9,7 +9,7 @@ const pageHtml = fs.readFileSync(pagePath, 'utf8');
 const script = pageHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 const fieldIds = ['similarityWeight', 'ratingWeight', 'recencyWeight', 'inLibraryBoost'];
 
-function runPage(getPluginConfiguration) {
+function runPage(getPluginConfiguration, pageInitiallyAvailable = true) {
     const inputs = Object.fromEntries(fieldIds.map(id => {
         let value = '';
         const input = {};
@@ -21,30 +21,51 @@ function runPage(getPluginConfiguration) {
     }));
     const status = { textContent: '' };
     const submitButton = { disabled: false };
-    const form = {
-        addEventListener() {},
-        querySelector: () => submitButton
-    };
-    const page = {
-        dataset: {},
-        querySelector(selector) {
-            if (selector === '.wr-settings-form') return form;
-            if (selector === '.wr-settings-status') return status;
-            return inputs[selector.slice(1)];
-        }
-    };
+    let page = pageInitiallyAvailable ? createPage() : null;
+    let observerCallback;
+    let observerDisconnected = false;
 
     vm.runInNewContext(script, {
-        document: { querySelector: () => page },
+        document: {
+            documentElement: {},
+            querySelector: () => page
+        },
         ApiClient: { getPluginConfiguration },
+        MutationObserver: function (callback) {
+            observerCallback = callback;
+            return {
+                observe() {},
+                disconnect() { observerDisconnected = true; }
+            };
+        },
         console: { warn() {} }
     });
 
     return {
         inputs,
         status,
-        values: () => fieldIds.map(id => inputs[id].value)
+        values: () => fieldIds.map(id => inputs[id].value),
+        attachPage() {
+            page = createPage();
+            observerCallback();
+        },
+        observerDisconnected: () => observerDisconnected
     };
+
+    function createPage() {
+        const form = {
+            addEventListener() {},
+            querySelector: () => submitButton
+        };
+        return {
+            dataset: {},
+            querySelector(selector) {
+                if (selector === '.wr-settings-form') return form;
+                if (selector === '.wr-settings-status') return status;
+                return inputs[selector.slice(1)];
+            }
+        };
+    }
 }
 
 test('shows defaults while settings load, then displays saved values', async () => {
@@ -70,4 +91,23 @@ test('keeps defaults visible when settings cannot be loaded', async () => {
 
     assert.deepEqual(page.values(), ['75', '15', '10', '3']);
     assert.match(page.status.textContent, /Could not load settings/);
+});
+
+test('waits for the embedded page to enter the document before initializing', async () => {
+    let configurationRequests = 0;
+    const page = runPage(async () => {
+        configurationRequests++;
+        return { SimilarityWeight: 0.4 };
+    }, false);
+
+    assert.deepEqual(page.values(), ['', '', '', '']);
+    assert.equal(configurationRequests, 0);
+
+    page.attachPage();
+    assert.deepEqual(page.values(), ['75', '15', '10', '3']);
+    assert.equal(configurationRequests, 1);
+    assert.equal(page.observerDisconnected(), true);
+
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(page.values(), ['40', '15', '10', '3']);
 });

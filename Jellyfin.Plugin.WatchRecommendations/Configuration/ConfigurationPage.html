@@ -40,13 +40,7 @@
 </style>
 <script>
 (function () {
-  const page = document.querySelector('.wr-settings');
-  if (!page || page.dataset.initialized === 'true') return;
-  page.dataset.initialized = 'true';
-
   const pluginId = '2e8de290-51e4-4a2d-b148-73f43e48a72a';
-  const form = page.querySelector('.wr-settings-form');
-  const status = page.querySelector('.wr-settings-status');
   const fields = [
     { id: 'similarityWeight', property: 'SimilarityWeight', fallback: 75 },
     { id: 'ratingWeight', property: 'RatingWeight', fallback: 15 },
@@ -59,52 +53,70 @@
     return Number.isFinite(number) ? Math.min(100, Math.max(0, number)) : fallback;
   }
 
-  function applyConfiguration(configuration) {
-    fields.forEach(field => {
-      const camelCaseProperty = field.property[0].toLowerCase() + field.property.slice(1);
-      const value = Number(configuration?.[field.property] ?? configuration?.[camelCaseProperty]);
-      const percent = Number.isFinite(value) ? value * 100 : field.fallback;
-      page.querySelector(`#${field.id}`).value = boundedPercent(percent, field.fallback);
-    });
-  }
+  function initializePage() {
+    const page = document.querySelector('.wr-settings');
+    if (!page) return false;
+    if (page.dataset.initialized === 'true') return true;
+    page.dataset.initialized = 'true';
 
-  applyConfiguration({});
+    const form = page.querySelector('.wr-settings-form');
+    const status = page.querySelector('.wr-settings-status');
 
-  async function loadConfiguration() {
-    status.textContent = 'Loading…';
-    try {
-      const configuration = await ApiClient.getPluginConfiguration(pluginId);
-      applyConfiguration(configuration);
-      status.textContent = '';
-    } catch (error) {
-      console.warn('Watch Recommendations: failed to load settings', error);
-      status.textContent = 'Could not load settings. Reload the page to try again.';
-    }
-  }
-
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    const button = form.querySelector('button[type="submit"]');
-    button.disabled = true;
-    status.textContent = 'Saving…';
-    try {
-      const configuration = await ApiClient.getPluginConfiguration(pluginId);
+    function applyConfiguration(configuration) {
       fields.forEach(field => {
-        const input = page.querySelector(`#${field.id}`);
-        const percent = boundedPercent(input.value, field.fallback);
-        input.value = percent;
-        configuration[field.property] = percent / 100;
+        const camelCaseProperty = field.property[0].toLowerCase() + field.property.slice(1);
+        const value = Number(configuration?.[field.property] ?? configuration?.[camelCaseProperty]);
+        const percent = Number.isFinite(value) ? value * 100 : field.fallback;
+        page.querySelector(`#${field.id}`).value = boundedPercent(percent, field.fallback);
       });
-      await ApiClient.updatePluginConfiguration(pluginId, configuration);
-      status.textContent = 'Saved. The next scheduled rebuild will use these settings.';
-    } catch (error) {
-      console.warn('Watch Recommendations: failed to save settings', error);
-      status.textContent = 'Could not save settings. Try again.';
-    } finally {
-      button.disabled = false;
     }
-  });
 
-  void loadConfiguration();
+    applyConfiguration({});
+
+    async function loadConfiguration() {
+      status.textContent = 'Loading…';
+      try {
+        const configuration = await ApiClient.getPluginConfiguration(pluginId);
+        applyConfiguration(configuration);
+        status.textContent = '';
+      } catch (error) {
+        console.warn('Watch Recommendations: failed to load settings', error);
+        status.textContent = 'Could not load settings. Reload the page to try again.';
+      }
+    }
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = form.querySelector('button[type="submit"]');
+      button.disabled = true;
+      status.textContent = 'Saving…';
+      try {
+        const configuration = await ApiClient.getPluginConfiguration(pluginId);
+        fields.forEach(field => {
+          const input = page.querySelector(`#${field.id}`);
+          const percent = boundedPercent(input.value, field.fallback);
+          input.value = percent;
+          configuration[field.property] = percent / 100;
+        });
+        await ApiClient.updatePluginConfiguration(pluginId, configuration);
+        status.textContent = 'Saved. The next scheduled rebuild will use these settings.';
+      } catch (error) {
+        console.warn('Watch Recommendations: failed to save settings', error);
+        status.textContent = 'Could not save settings. Try again.';
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    void loadConfiguration();
+    return true;
+  }
+
+  if (initializePage()) return;
+
+  const observer = new MutationObserver(() => {
+    if (initializePage()) observer.disconnect();
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true });
 })();
 </script>
