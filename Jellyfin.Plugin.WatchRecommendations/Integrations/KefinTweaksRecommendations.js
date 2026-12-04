@@ -6,6 +6,13 @@
     const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
     const SECTION_ID = 'watch-recommendations-kefintweaks';
 
+    function log(message, details) {
+        const info = root.console?.info;
+        if (typeof info === 'function') {
+            info.call(root.console, `Watch Recommendations: ${message}`, ...(details === undefined ? [] : [details]));
+        }
+    }
+
     function read(item, camelName, pascalName) {
         return item?.[camelName] ?? item?.[pascalName];
     }
@@ -184,7 +191,10 @@
     const helpers = { attachScrollButtons, buildRecommendationEntries, getTmdbId, normalizeMediaType, toJellyseerrCardItem };
     if (typeof module === 'object' && module.exports) module.exports = helpers;
     if (!root.document) return;
-    if (root.__watchRecommendationsKefinTweaksLoaded) return;
+    if (root.__watchRecommendationsKefinTweaksLoaded) {
+        log('already initialized; ignoring duplicate script load');
+        return;
+    }
     root.__watchRecommendationsKefinTweaksLoaded = true;
 
     let observer;
@@ -198,6 +208,22 @@
     let lastLoadIncomplete = false;
     let retryAfter = 0;
     let activeLoad = null;
+    let lastHomeGate = null;
+    const staleLoadLogKeys = new Set();
+
+    function logHomeGate(key, message, details) {
+        if (lastHomeGate === key) return;
+        lastHomeGate = key;
+        log(message, details);
+    }
+
+    function describeError(error) {
+        const description = {};
+        if (error?.name) description.error = String(error.name);
+        const status = error?.status ?? error?.response?.status;
+        if (status != null) description.status = status;
+        return description;
+    }
 
     function currentUserId() {
         try {
@@ -227,13 +253,17 @@
 
     async function ensureJellyseerrCardFactory(je) {
         let factory = getJellyseerrCardFactory(je);
-        if (factory) return factory;
+        if (factory) {
+            log('JE Seerr card factory is already available');
+            return factory;
+        }
         if (typeof je?.loader?.ensure !== 'function') {
             console.warn('Watch Recommendations: JE does not expose its component loader');
             return null;
         }
 
         try {
+            log('loading JE Seerr card component');
             await je.loader.ensure(['seerr']);
         } catch (error) {
             console.warn('Watch Recommendations: failed to load JE Seerr cards', error);
@@ -243,16 +273,29 @@
         factory = getJellyseerrCardFactory(je);
         if (!factory) {
             console.warn('Watch Recommendations: JE Seerr cards loaded without exposing a card factory');
+        } else {
+            log('JE Seerr card component loaded');
         }
         return factory;
     }
 
-    function isCurrent(version, userId, container) {
-        return version === requestVersion
-            && userId === currentUserId()
-            && !!container
-            && container.isConnected
-            && container.closest('.libraryPage:not(.hide) .homeSectionsContainer') !== null;
+    function isCurrent(version, userId, container, stage) {
+        let reason = null;
+        if (version !== requestVersion) reason = 'a newer load replaced this one';
+        else if (userId !== currentUserId()) reason = 'the signed-in user changed';
+        else if (!container?.isConnected) reason = 'the home container was detached';
+        else if (!container.closest('.libraryPage:not(.hide) .homeSectionsContainer')) reason = 'the home container is no longer active';
+
+        if (reason) {
+            const key = `${version}:${stage}:${reason}`;
+            if (!staleLoadLogKeys.has(key)) {
+                staleLoadLogKeys.add(key);
+                log('discarding an outdated result', { stage, reason });
+            }
+            return false;
+        }
+
+        return true;
     }
 
     function addStyles() {
@@ -294,6 +337,7 @@
         section.append(title, scroller);
         section._wrScrollControls = attachScrollButtons(section, scroller);
         container.appendChild(section);
+        log('added the recommendations strip to the home screen', { connected: section.isConnected });
         return section;
     }
 
@@ -338,11 +382,14 @@
     async function buildExternalCard(entry, version, userId, container, cardFactory) {
         const jeApi = currentJeApi();
         const getDetails = entry.mediaType === 'movie' ? jeApi?.fetchMovieDetails : jeApi?.fetchTvShowDetails;
-        if (!cardFactory || typeof getDetails !== 'function') return null;
+        if (!cardFactory || typeof getDetails !== 'function') {
+            log('cannot build an external card; JE card factory or details API is unavailable');
+            return null;
+        }
 
         try {
             const details = await getDetails.call(jeApi, entry.tmdbId);
-            if (!isCurrent(version, userId, container)) return null;
+            if (!isCurrent(version, userId, container, 'external title details')) return null;
             const cardItem = toJellyseerrCardItem(entry, details);
             return cardItem ? cardFactory.create.call(cardFactory.owner, cardItem, true, true) : null;
         } catch (error) {
@@ -352,7 +399,18 @@
     }
 
     async function loadRecommendations(container, userId, force = false) {
-        if (!container || !userId || !root.ApiClient?.getJSON || !root.ApiClient?.getUrl) return;
+        if (!container) {
+            logHomeGate('load-container', 'cannot load recommendations because the home container is missing');
+            return;
+        }
+        if (!userId) {
+            logHomeGate('load-user', 'cannot load recommendations because no signed-in user is available');
+            return;
+        }
+        if (typeof root.ApiClient?.getJSON !== 'function' || typeof root.ApiClient?.getUrl !== 'function') {
+            logHomeGate('api-client', 'cannot load recommendations because Jellyfin ApiClient methods are unavailable');
+            return;
+        }
         const sameContext = activeContainer === container && activeUserId === userId;
         if (!force && sameContext && lastLoadSucceeded && Date.now() - lastLoadedAt < REFRESH_INTERVAL_MS) {
             const section = container.querySelector(`[data-wr-ktw-id="${SECTION_ID}"]`);
@@ -379,19 +437,34 @@
         activeLoad = { container, userId, version };
 
         try {
+            log('loading recommendations for the active home screen', { limit: MAX_RESULTS });
             const itemsUrl = new URL(root.ApiClient.getUrl('WatchRecommendations/recommendations/items'), root.location.origin);
             itemsUrl.searchParams.set('limit', String(MAX_RESULTS));
             const results = await Promise.allSettled([
                 root.ApiClient.getJSON(root.ApiClient.getUrl('WatchRecommendations/recommendations')),
                 root.ApiClient.getJSON(itemsUrl.toString())
             ]);
-            if (!isCurrent(version, userId, container)) return;
+            if (!isCurrent(version, userId, container, 'recommendation API response')) return;
+
+            if (results[0].status === 'rejected') {
+                log('recommendations API request failed', describeError(results[0].reason));
+            }
+            if (results[1].status === 'rejected') {
+                log('library items API request failed', describeError(results[1].reason));
+            }
 
             const cache = results[0].status === 'fulfilled' ? results[0].value : null;
             const libraryResult = results[1].status === 'fulfilled' ? results[1].value : null;
             const libraryItems = getItems(libraryResult);
             let recommendations = getRecommendations(cache);
+            log('recommendation data received', {
+                recommendationCount: recommendations.length,
+                libraryItemCount: libraryItems.length,
+                recommendationRequest: results[0].status,
+                libraryRequest: results[1].status
+            });
             if (!cache && libraryItems.length) {
+                log('recommendation data is unavailable; using library items as a fallback');
                 recommendations = libraryItems.map(libraryItem => ({
                     score: null,
                     item: {
@@ -405,15 +478,28 @@
             }
 
             const localEntries = buildRecommendationEntries(recommendations, libraryItems, false);
+            let immediateLocalCards = 0;
             if (localEntries.length) {
                 const localSection = createSection(container);
                 const localTrack = localSection.querySelector('.wr-ktw-track');
                 localTrack.replaceChildren();
                 localEntries.forEach(entry => {
                     const card = buildLocalCard(entry);
-                    if (card) localTrack.appendChild(card);
+                    if (card) {
+                        localTrack.appendChild(card);
+                        immediateLocalCards++;
+                    }
                 });
                 localSection._wrScrollControls?.update();
+                log('rendered in-library recommendations while optional services load', {
+                    matchedItems: localEntries.length,
+                    cards: immediateLocalCards
+                });
+            } else {
+                log('no in-library recommendations matched the returned Jellyfin items', {
+                    recommendationCount: recommendations.length,
+                    libraryItemCount: libraryItems.length
+                });
             }
 
             const hasExternal = recommendations.some(result => {
@@ -424,24 +510,46 @@
             let jeCardFactory = null;
             const je = root.JellyfinEnhanced;
             const jeApi = currentJeApi();
-            if (hasExternal
-                && typeof jeApi?.checkUserStatus === 'function'
-                && typeof jeApi?.requestMedia === 'function') {
+            if (hasExternal && typeof jeApi?.checkUserStatus === 'function' && typeof jeApi?.requestMedia === 'function') {
                 try {
+                    log('checking whether JE can show external recommendations');
                     const status = await jeApi.checkUserStatus();
                     if (status?.active === true && status?.userFound === true) {
+                        log('JE reports an active linked Seerr user');
                         jeCardFactory = await ensureJellyseerrCardFactory(je);
                         jeReady = !!jeCardFactory;
+                    } else {
+                        log('JE Seerr is unavailable for this user', {
+                            active: status?.active === true,
+                            linked: status?.userFound === true
+                        });
                     }
-                } catch (_) {
+                } catch (error) {
                     jeReady = false;
+                    log('JE user-status check failed', describeError(error));
                 }
+            } else if (hasExternal) {
+                log('external recommendations cannot be shown because JE APIs are unavailable', {
+                    hasUserStatusApi: typeof jeApi?.checkUserStatus === 'function',
+                    hasRequestApi: typeof jeApi?.requestMedia === 'function'
+                });
+            } else {
+                log('no off-library recommendations were returned');
             }
-            if (!isCurrent(version, userId, container)) return;
+            if (!isCurrent(version, userId, container, 'candidate preparation')) return;
 
             const entries = buildRecommendationEntries(recommendations, libraryItems, jeReady);
+            const localEntryCount = entries.filter(entry => entry.isInLibrary).length;
+            const externalEntryCount = entries.length - localEntryCount;
+            log('recommendations passed eligibility checks', {
+                eligibleCount: entries.length,
+                inLibraryCount: localEntryCount,
+                externalCount: externalEntryCount,
+                jeReady
+            });
             if (!entries.length) {
                 removeRecommendationSection(container);
+                log('not adding the recommendations strip because no entries are eligible');
                 lastLoadHadCards = false;
                 lastLoadIncomplete = false;
                 lastLoadSucceeded = true;
@@ -455,10 +563,14 @@
             track.replaceChildren();
             const cardIndexes = new WeakMap();
             const externalEntries = [];
+            let renderedLocalCards = 0;
             entries.forEach((entry, index) => {
                 if (entry.isInLibrary) {
                     const card = buildLocalCard(entry);
-                    if (card) insertCardInRankedOrder(track, card, index, cardIndexes);
+                    if (card) {
+                        insertCardInRankedOrder(track, card, index, cardIndexes);
+                        renderedLocalCards++;
+                    }
                 } else {
                     externalEntries.push({ entry, index });
                 }
@@ -483,8 +595,16 @@
             lastLoadSucceeded = true;
             lastLoadedAt = Date.now();
             retryAfter = lastLoadIncomplete ? Date.now() + 30 * 1000 : 0;
+            log('recommendations strip render finished', {
+                eligibleCount: entries.length,
+                renderedCount: track.childElementCount,
+                inLibraryCards: renderedLocalCards,
+                externalCards: track.childElementCount - renderedLocalCards,
+                incomplete: lastLoadIncomplete,
+                sectionConnected: section.isConnected
+            });
         } catch (error) {
-            if (!isCurrent(version, userId, container)) return;
+            if (!isCurrent(version, userId, container, 'load error')) return;
             retryAfter = Date.now() + 30 * 1000;
             console.warn('Watch Recommendations: failed to load KefinTweaks row', error);
         } finally {
@@ -496,26 +616,40 @@
     }
 
     function findHomeContainer() {
-        if (!root.cardBuilder?.buildCard) return null;
         return root.document.querySelector('.libraryPage:not(.hide) .homeSectionsContainer');
     }
 
     function syncHomeScreen() {
         const container = findHomeContainer();
         const userId = currentUserId();
-        if (!container || !userId) {
-            if (activeUserId && userId !== activeUserId) {
-                requestVersion++;
-                removeRecommendationSection(activeContainer);
-                activeContainer = null;
-                activeUserId = null;
-                lastLoadedAt = 0;
-                lastLoadHadCards = false;
-                lastLoadIncomplete = false;
+        if (!container) {
+            logHomeGate('home-container', 'waiting for the active Jellyfin home sections container');
+        } else if (!userId) {
+            logHomeGate('current-user', 'waiting for an authenticated Jellyfin user');
+        } else if (typeof root.cardBuilder?.buildCard !== 'function') {
+            logHomeGate('card-builder', 'waiting for KefinTweaks cardBuilder.buildCard');
+        } else if (typeof root.ApiClient?.getJSON !== 'function' || typeof root.ApiClient?.getUrl !== 'function') {
+            logHomeGate('api-client', 'waiting for Jellyfin ApiClient methods');
+        } else {
+            if (lastHomeGate) {
+                log('home screen prerequisites are available; starting recommendation sync');
+                lastHomeGate = null;
             }
-            return;
+            void loadRecommendations(container, userId);
         }
-        void loadRecommendations(container, userId);
+
+        if ((!container || !userId) && activeUserId && userId !== activeUserId) {
+            requestVersion++;
+            removeRecommendationSection(activeContainer);
+            activeContainer = null;
+            activeUserId = null;
+            lastLoadedAt = 0;
+            lastLoadSucceeded = false;
+            lastLoadHadCards = false;
+            lastLoadIncomplete = false;
+            retryAfter = 0;
+            log('cleared the previous recommendations while waiting for the current user');
+        }
     }
 
     function scheduleSync() {
@@ -525,6 +659,7 @@
 
     function initialize() {
         if (!root.document.body) {
+            logHomeGate('document-body', 'waiting for the Jellyfin page body', { readyState: root.document.readyState });
             if (root.document.readyState === 'loading') {
                 root.document.addEventListener('DOMContentLoaded', initialize, { once: true });
             } else {
@@ -532,6 +667,7 @@
             }
             return;
         }
+        log('injector initialized; monitoring Jellyfin home navigation');
         addStyles();
         if (root.MutationObserver) {
             observer = new root.MutationObserver(scheduleSync);

@@ -199,6 +199,7 @@ function createBrowserHarness({
     const deferredRequests = [];
     let requestBatch = 0;
     let requestCount = 0;
+    const infos = [];
     const warnings = [];
     const deferredExternalDetails = [];
     const deferredJeStatuses = [];
@@ -260,7 +261,10 @@ function createBrowserHarness({
         location: { origin: 'https://jellyfin.example' },
         URL,
         Date: { now: () => currentTime },
-        console: { warn: (...args) => warnings.push(args) },
+        console: {
+            info: (...args) => infos.push(args),
+            warn: (...args) => warnings.push(args)
+        },
         ApiClient: {
             getCurrentUserId: () => 'user-id',
             getUrl: path => `/${path}`,
@@ -309,6 +313,7 @@ function createBrowserHarness({
         requestCount: () => requestCount,
         jeEnsureCalls: () => jeEnsureCalls,
         jeCardsCreated: () => jeCardsCreated,
+        infos: () => infos,
         warnings: () => warnings,
         deferredExternalDetails,
         deferredJeStatuses,
@@ -404,6 +409,34 @@ test('waits for Jellyfin DOM readiness and retries a stale home-screen render', 
     const section = container.querySelector('[data-wr-ktw-id="watch-recommendations-kefintweaks"]');
     assert.ok(section, 'the integration should mount after a stale first response');
     assert.equal(section.querySelector('.wr-ktw-track').childElementCount, 1);
+});
+
+test('logs home-screen gates and recommendation render counts', async () => {
+    const harness = createBrowserHarness();
+    const body = new FakeElement('body');
+    body.isDocumentBody = true;
+    const container = new FakeElement('div');
+    body.appendChild(container);
+    harness.document.container = container;
+    harness.document.body = body;
+    harness.document.readyState = 'interactive';
+    harness.startSecondBatch();
+    harness.document.dispatch('DOMContentLoaded');
+    harness.flushTimers();
+    await settleBrowserTasks();
+
+    const messages = harness.infos().map(([message]) => message);
+    assert.ok(messages.some(message => message.includes('waiting for the Jellyfin page body')));
+    assert.ok(messages.some(message => message.includes('home screen prerequisites are available')));
+    assert.ok(messages.some(message => message.includes('recommendation data received')));
+    assert.ok(messages.some(message => message.includes('added the recommendations strip')));
+    assert.ok(messages.some(message => message.includes('recommendations strip render finished')));
+
+    const renderSummary = harness.infos().find(([message]) => message.includes('recommendations strip render finished'))[1];
+    assert.equal(renderSummary.eligibleCount, 1);
+    assert.equal(renderSummary.renderedCount, 1);
+    assert.equal(renderSummary.inLibraryCards, 1);
+    assert.equal(renderSummary.externalCards, 0);
 });
 
 test('recreates the recommendations strip if the home screen removes it', async () => {
