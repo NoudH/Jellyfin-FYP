@@ -36,8 +36,8 @@ jobs:
       - name: Test solution
         run: dotnet test Jellyfin-FYP.sln --configuration Release --verbosity minimal
 
-      - name: Test KefinTweaks integration
-        run: node --test Jellyfin.Plugin.WatchRecommendations.Tests/KefinTweaksRecommendations.test.cjs
+      - name: Test JavaScript integrations
+        run: node --test Jellyfin.Plugin.WatchRecommendations.Tests/KefinTweaksRecommendations.test.cjs Jellyfin.Plugin.WatchRecommendations.Tests/ConfigurationPage.test.cjs
 
       - name: Build and package development plugin
         id: package

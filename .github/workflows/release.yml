@@ -52,8 +52,8 @@ jobs:
           -p:AssemblyVersion="${RELEASE_VERSION}"
           -p:FileVersion="${RELEASE_VERSION}"
 
-      - name: Test KefinTweaks integration
-        run: node --test Jellyfin.Plugin.WatchRecommendations.Tests/KefinTweaksRecommendations.test.cjs
+      - name: Test JavaScript integrations
+        run: node --test Jellyfin.Plugin.WatchRecommendations.Tests/KefinTweaksRecommendations.test.cjs Jellyfin.Plugin.WatchRecommendations.Tests/ConfigurationPage.test.cjs
 
       - name: Build and package plugin
         id: package

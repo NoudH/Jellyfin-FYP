@@ -1,33 +1,35 @@
 <div data-role="page" class="page type-interior pluginConfigurationPage">
   <div data-role="content">
-    <section class="wr-settings">
-      <h1>Watch Recommendations</h1>
-      <p>Choose how much each signal affects recommendations. Available signals are normalized automatically, so the weights do not need to add up to 100%.</p>
-      <form class="wr-settings-form">
-        <div class="inputContainer">
-          <label for="similarityWeight">Watched-title similarity (%)</label>
-          <input id="similarityWeight" type="number" min="0" max="100" step="1" required />
-          <div class="fieldDescription">How strongly genres and tags from your viewing history affect the result.</div>
-        </div>
-        <div class="inputContainer">
-          <label for="ratingWeight">Rating (%)</label>
-          <input id="ratingWeight" type="number" min="0" max="100" step="1" required />
-          <div class="fieldDescription">How much community or user ratings affect the result.</div>
-        </div>
-        <div class="inputContainer">
-          <label for="recencyWeight">Release recency (%)</label>
-          <input id="recencyWeight" type="number" min="0" max="100" step="1" required />
-          <div class="fieldDescription">How much newer releases are preferred.</div>
-        </div>
-        <div class="inputContainer">
-          <label for="inLibraryBoost">In-library preference (%)</label>
-          <input id="inLibraryBoost" type="number" min="0" max="100" step="1" required />
-          <div class="fieldDescription">A small score bonus for titles already available in Jellyfin.</div>
-        </div>
-        <button class="raised button-submit" type="submit">Save</button>
-        <p class="wr-settings-status" aria-live="polite"></p>
-      </form>
-    </section>
+    <div class="content-primary">
+      <section class="wr-settings">
+        <h1>Watch Recommendations</h1>
+        <p>Choose how much each signal affects recommendations. Available signals are normalized automatically, so the weights do not need to add up to 100%.</p>
+        <form class="wr-settings-form">
+          <div class="inputContainer">
+            <label class="inputLabel" for="similarityWeight">Watched-title similarity (%)</label>
+            <input class="emby-input" id="similarityWeight" type="number" min="0" max="100" step="1" required />
+            <div class="fieldDescription">How strongly genres and tags from your viewing history affect the result.</div>
+          </div>
+          <div class="inputContainer">
+            <label class="inputLabel" for="ratingWeight">Rating (%)</label>
+            <input class="emby-input" id="ratingWeight" type="number" min="0" max="100" step="1" required />
+            <div class="fieldDescription">How much community or user ratings affect the result.</div>
+          </div>
+          <div class="inputContainer">
+            <label class="inputLabel" for="recencyWeight">Release recency (%)</label>
+            <input class="emby-input" id="recencyWeight" type="number" min="0" max="100" step="1" required />
+            <div class="fieldDescription">How much newer releases are preferred.</div>
+          </div>
+          <div class="inputContainer">
+            <label class="inputLabel" for="inLibraryBoost">In-library preference (%)</label>
+            <input class="emby-input" id="inLibraryBoost" type="number" min="0" max="100" step="1" required />
+            <div class="fieldDescription">A small score bonus for titles already available in Jellyfin.</div>
+          </div>
+          <button class="emby-button raised button-submit" type="submit">Save</button>
+          <p class="wr-settings-status" aria-live="polite"></p>
+        </form>
+      </section>
+    </div>
   </div>
 </div>
 <style>
@@ -57,15 +59,22 @@
     return Number.isFinite(number) ? Math.min(100, Math.max(0, number)) : fallback;
   }
 
+  function applyConfiguration(configuration) {
+    fields.forEach(field => {
+      const camelCaseProperty = field.property[0].toLowerCase() + field.property.slice(1);
+      const value = Number(configuration?.[field.property] ?? configuration?.[camelCaseProperty]);
+      const percent = Number.isFinite(value) ? value * 100 : field.fallback;
+      page.querySelector(`#${field.id}`).value = boundedPercent(percent, field.fallback);
+    });
+  }
+
+  applyConfiguration({});
+
   async function loadConfiguration() {
     status.textContent = 'Loading…';
     try {
       const configuration = await ApiClient.getPluginConfiguration(pluginId);
-      fields.forEach(field => {
-        const value = Number(configuration[field.property]);
-        const percent = Number.isFinite(value) ? value * 100 : field.fallback;
-        page.querySelector(`#${field.id}`).value = boundedPercent(percent, field.fallback);
-      });
+      applyConfiguration(configuration);
       status.textContent = '';
     } catch (error) {
       console.warn('Watch Recommendations: failed to load settings', error);
