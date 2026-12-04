@@ -45,12 +45,13 @@ public sealed class RecommendationsRefreshService
             try
             {
                 var profile = _dataSource.LoadProfile(userId, cancellationToken);
+                IReadOnlyList<RecommendationTitle> externalCandidates = Array.Empty<RecommendationTitle>();
+                var seerrProviderFailed = false;
                 try
                 {
-                    var externalCandidates = await _seerrCandidateProvider
+                    externalCandidates = await _seerrCandidateProvider
                         .GetCandidatesAsync(userId, profile.History, cancellationToken)
                         .ConfigureAwait(false);
-                    profile.Candidates.AddRange(externalCandidates);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -58,11 +59,20 @@ public sealed class RecommendationsRefreshService
                 }
                 catch (Exception exception)
                 {
+                    seerrProviderFailed = true;
                     _logger.LogWarning(
                         exception,
-                        "Failed to fetch Seerr recommendations for Jellyfin user {UserId}; continuing without external recommendations.",
+                        "Failed to fetch Seerr recommendations for Jellyfin user {UserId}.",
                         userId);
                 }
+
+                if (seerrProviderFailed && _cacheStore.Get(userId) is not null)
+                {
+                    progress.Report((index + 1d) / userIds.Count * 100);
+                    continue;
+                }
+
+                profile.Candidates.AddRange(externalCandidates);
 
                 var now = DateTime.UtcNow;
                 var result = new UserRecommendationCache

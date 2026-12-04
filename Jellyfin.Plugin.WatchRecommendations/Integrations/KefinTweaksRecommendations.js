@@ -194,6 +194,8 @@
     let activeUserId = null;
     let lastLoadedAt = 0;
     let lastLoadSucceeded = false;
+    let lastLoadHadCards = false;
+    let lastLoadIncomplete = false;
     let retryAfter = 0;
     let activeLoad = null;
 
@@ -352,7 +354,11 @@
     async function loadRecommendations(container, userId, force = false) {
         if (!container || !userId || !root.ApiClient?.getJSON || !root.ApiClient?.getUrl) return;
         const sameContext = activeContainer === container && activeUserId === userId;
-        if (!force && sameContext && lastLoadSucceeded && Date.now() - lastLoadedAt < REFRESH_INTERVAL_MS) return;
+        if (!force && sameContext && lastLoadSucceeded && Date.now() - lastLoadedAt < REFRESH_INTERVAL_MS) {
+            const section = container.querySelector(`[data-wr-ktw-id="${SECTION_ID}"]`);
+            const track = section?.querySelector('.wr-ktw-track');
+            if (!lastLoadIncomplete && (!lastLoadHadCards || track?.childElementCount)) return;
+        }
         if (!force && sameContext && Date.now() < retryAfter) return;
         if (activeLoad?.container === container && activeLoad.userId === userId) return;
 
@@ -361,6 +367,8 @@
             removeRecommendationSection(activeContainer);
             lastLoadedAt = 0;
             lastLoadSucceeded = false;
+            lastLoadHadCards = false;
+            lastLoadIncomplete = false;
             retryAfter = 0;
         }
         activeContainer = container;
@@ -434,8 +442,11 @@
             const entries = buildRecommendationEntries(recommendations, libraryItems, jeReady);
             if (!entries.length) {
                 removeRecommendationSection(container);
+                lastLoadHadCards = false;
+                lastLoadIncomplete = false;
                 lastLoadSucceeded = true;
                 lastLoadedAt = Date.now();
+                retryAfter = 0;
                 return;
             }
 
@@ -467,8 +478,11 @@
             }));
 
             if (!track.childElementCount) removeRecommendationSection(container);
+            lastLoadHadCards = track.childElementCount > 0;
+            lastLoadIncomplete = track.childElementCount < entries.length;
             lastLoadSucceeded = true;
             lastLoadedAt = Date.now();
+            retryAfter = lastLoadIncomplete ? Date.now() + 30 * 1000 : 0;
         } catch (error) {
             if (!isCurrent(version, userId, container)) return;
             retryAfter = Date.now() + 30 * 1000;
@@ -496,6 +510,8 @@
                 activeContainer = null;
                 activeUserId = null;
                 lastLoadedAt = 0;
+                lastLoadHadCards = false;
+                lastLoadIncomplete = false;
             }
             return;
         }

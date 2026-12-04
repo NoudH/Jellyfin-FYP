@@ -190,7 +190,8 @@ function createBrowserHarness({
     recommendationsFixture,
     libraryItemsFixture,
     deferExternalDetails = false,
-    deferJeStatus = false
+    deferJeStatus = false,
+    failExternalDetailsOnce = false
 } = {}) {
     const document = new FakeDocument();
     const timers = [];
@@ -201,6 +202,8 @@ function createBrowserHarness({
     const warnings = [];
     const deferredExternalDetails = [];
     const deferredJeStatuses = [];
+    let currentTime = Date.now();
+    let externalDetailsFailures = 0;
     const recommendationId = 'c0d99bc7664544f6b8f2f47d8829c9b0';
     const recommendations = [{
         score: 0.9,
@@ -227,6 +230,9 @@ function createBrowserHarness({
             },
             requestMedia: async () => {},
             fetchMovieDetails: async () => {
+                if (failExternalDetailsOnce && externalDetailsFailures++ === 0) {
+                    throw new Error('Temporary JE details failure');
+                }
                 const details = { title: 'External movie', posterPath: '/external.jpg' };
                 if (!deferExternalDetails) return details;
                 return new Promise(resolve => deferredExternalDetails.push(() => resolve(details)));
@@ -253,6 +259,7 @@ function createBrowserHarness({
         document,
         location: { origin: 'https://jellyfin.example' },
         URL,
+        Date: { now: () => currentTime },
         console: { warn: (...args) => warnings.push(args) },
         ApiClient: {
             getCurrentUserId: () => 'user-id',
@@ -305,6 +312,9 @@ function createBrowserHarness({
         warnings: () => warnings,
         deferredExternalDetails,
         deferredJeStatuses,
+        advanceTime(milliseconds) {
+            currentTime += milliseconds;
+        },
         releaseJeStatus() {
             deferredJeStatuses.splice(0).forEach(resolve => resolve());
         },
@@ -396,6 +406,33 @@ test('waits for Jellyfin DOM readiness and retries a stale home-screen render', 
     assert.equal(section.querySelector('.wr-ktw-track').childElementCount, 1);
 });
 
+test('recreates the recommendations strip if the home screen removes it', async () => {
+    const harness = createBrowserHarness();
+    const body = new FakeElement('body');
+    body.isDocumentBody = true;
+    const container = new FakeElement('div');
+    body.appendChild(container);
+    harness.document.container = container;
+    harness.document.body = body;
+    harness.document.readyState = 'interactive';
+    harness.startSecondBatch();
+    harness.document.dispatch('DOMContentLoaded');
+    harness.flushTimers();
+    await settleBrowserTasks();
+
+    const originalSection = container.querySelector('[data-wr-ktw-id="watch-recommendations-kefintweaks"]');
+    assert.ok(originalSection, 'the initial recommendations section should render');
+    originalSection.remove();
+
+    harness.intervals.forEach(sync => sync());
+    await settleBrowserTasks();
+
+    const restoredSection = container.querySelector('[data-wr-ktw-id="watch-recommendations-kefintweaks"]');
+    assert.ok(restoredSection, 'the recommendations section should be restored after a home-screen rerender');
+    assert.notEqual(restoredSection, originalSection);
+    assert.equal(restoredSection.querySelector('.wr-ktw-track').childElementCount, 1);
+});
+
 test('loads JE Seerr cards on the home screen before rendering external recommendations', async () => {
     const harness = createBrowserHarness({ includeExternal: true });
     const body = new FakeElement('body');
@@ -464,6 +501,37 @@ test('keeps local cards when JE cannot load its Seerr card module', async () => 
     assert.equal(harness.jeCardsCreated(), 0);
     assert.equal(track.childElementCount, 1);
     assert.equal(harness.warnings().length, 1);
+});
+
+test('retries missing external cards after a short backoff while keeping local cards visible', async () => {
+    const harness = createBrowserHarness({ includeExternal: true, failExternalDetailsOnce: true });
+    const body = new FakeElement('body');
+    body.isDocumentBody = true;
+    const container = new FakeElement('div');
+    body.appendChild(container);
+    harness.document.container = container;
+    harness.document.body = body;
+    harness.document.readyState = 'interactive';
+    harness.startSecondBatch();
+    harness.document.dispatch('DOMContentLoaded');
+    harness.flushTimers();
+    await settleBrowserTasks();
+
+    const track = container.querySelector('[data-wr-ktw-id="watch-recommendations-kefintweaks"]')
+        ?.querySelector('.wr-ktw-track');
+    assert.ok(track, 'the local card should remain visible after the external lookup fails');
+    assert.equal(track.childElementCount, 1);
+
+    harness.intervals.forEach(sync => sync());
+    await settleBrowserTasks();
+    assert.equal(harness.requestCount(), 2, 'the failed external lookup should respect the retry backoff');
+
+    harness.advanceTime(30_001);
+    harness.intervals.forEach(sync => sync());
+    await settleBrowserTasks();
+
+    assert.equal(track.childElementCount, 2, 'the external card should appear after the retry succeeds');
+    assert.equal(harness.jeCardsCreated(), 1);
 });
 
 test('renders local recommendations while Seerr cards are still loading, then preserves all ranked cards', async () => {

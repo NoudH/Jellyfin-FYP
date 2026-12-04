@@ -79,7 +79,7 @@ public class RecommendationsRefreshServiceTests
     }
 
     [Fact]
-    public async Task SeerrProviderFailureStillRefreshesLocalRecommendations()
+    public async Task SeerrProviderFailureKeepsThePreviousCache()
     {
         var root = Path.Combine(AppContext.BaseDirectory, $"recommendations-seerr-failure-test-{Guid.NewGuid():N}");
         var userId = Guid.NewGuid();
@@ -103,8 +103,38 @@ public class RecommendationsRefreshServiceTests
             await service.RefreshAllUsersAsync(new NoOpProgress(), CancellationToken.None);
 
             var recommendations = cache.Get(userId)!.Recommendations;
-            Assert.Contains(recommendations, recommendation => recommendation.Item.Name == "new");
-            Assert.DoesNotContain(recommendations, recommendation => recommendation.Item.Name == "previous");
+            var recommendation = Assert.Single(recommendations);
+            Assert.Equal("previous", recommendation.Item.Name);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task SeerrProviderFailureWithoutAPreviousCacheUsesLocalRecommendations()
+    {
+        var root = Path.Combine(AppContext.BaseDirectory, $"recommendations-seerr-initial-failure-test-{Guid.NewGuid():N}");
+        var userId = Guid.NewGuid();
+        try
+        {
+            var cache = new RecommendationCacheStore(root);
+            var service = new RecommendationsRefreshService(
+                new FakeDataSource(userId),
+                new FakeSeerrCandidateProvider(exception: new InvalidOperationException("Provider unavailable")),
+                new FakeWeightsProvider(RecommendationWeights.Default),
+                new RecommendationRanker(),
+                cache,
+                NullLogger<RecommendationsRefreshService>.Instance);
+
+            await service.RefreshAllUsersAsync(new NoOpProgress(), CancellationToken.None);
+
+            var recommendation = Assert.Single(cache.Get(userId)!.Recommendations);
+            Assert.Equal("new", recommendation.Item.Name);
         }
         finally
         {
