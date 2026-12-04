@@ -673,7 +673,7 @@ test('limits the strip to 20 cards and fills missing local poster URLs', async (
     assert.equal(imageContainer.querySelector('.cardImageIcon'), null);
 });
 
-test('builds local cards at JE overflow size and registers their lazy posters', async () => {
+test('builds local cards at JE overflow size and leaves Seerr poster handling to JE', async () => {
     const harness = createBrowserHarness({ includeExternal: true });
     const body = new FakeElement('body');
     body.isDocumentBody = true;
@@ -693,10 +693,9 @@ test('builds local cards at JE overflow size and registers their lazy posters', 
     assert.deepEqual(harness.localCardBuilds()[0], { overflowCard: true, cardFormat: 'portrait' });
     assert.ok(harness.registeredLazyImageRoots().some(element => element.className.includes('wr-ktw-track')));
     const externalCard = track.children.find(card => card.dataset.cardId === '777');
-    assert.equal(
-        externalCard.querySelector('.cardImageContainer').style.backgroundImage,
-        'url("https://image.tmdb.org/t/p/w400/external.jpg")'
-    );
+    const externalImageContainer = externalCard.querySelector('.cardImageContainer');
+    assert.equal(externalImageContainer.style.backgroundImage, undefined);
+    assert.equal(externalImageContainer.dataset.jePoster, 'https://image.tmdb.org/t/p/w400/external.jpg');
 });
 
 test('preserves ranked mixed order and resolves library recommendations to DTOs', () => {

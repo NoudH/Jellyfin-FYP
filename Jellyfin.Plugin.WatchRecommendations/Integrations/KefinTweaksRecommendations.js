@@ -391,15 +391,6 @@
         }
     }
 
-    function ensureSeerrPoster(card) {
-        const imageContainer = card?.querySelector?.('.cardImageContainer');
-        const posterUrl = imageContainer?.dataset?.jePoster || imageContainer?.getAttribute?.('data-je-poster');
-        if (!posterUrl || !imageContainer?.style || imageContainer.style.backgroundImage) return;
-
-        const escapedUrl = String(posterUrl).replace(/["\\]/g, '\\$&');
-        imageContainer.style.backgroundImage = `url("${escapedUrl}")`;
-    }
-
     function insertCardInRankedOrder(track, card, index, cardIndexes) {
         let nextCard = null;
         for (const existingCard of track.children) {
@@ -424,9 +415,7 @@
             const details = await getDetails.call(jeApi, entry.tmdbId);
             if (!isCurrent(version, userId, container, 'external title details')) return null;
             const cardItem = toJellyseerrCardItem(entry, details);
-            const card = cardItem ? cardFactory.create.call(cardFactory.owner, cardItem, true, true) : null;
-            ensureSeerrPoster(card);
-            return card;
+            return cardItem ? cardFactory.create.call(cardFactory.owner, cardItem, true, true) : null;
         } catch (error) {
             console.warn('Watch Recommendations: failed to build a Seerr card', error);
             return null;
