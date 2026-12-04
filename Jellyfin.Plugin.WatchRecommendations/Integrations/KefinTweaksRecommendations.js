@@ -2,6 +2,7 @@
     'use strict';
 
     const MAX_RESULTS = 50;
+    const MAX_CONCURRENT_SEERR_LOOKUPS = 4;
     const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
     const SECTION_ID = 'watch-recommendations-kefintweaks';
 
@@ -270,11 +271,11 @@
         section.dataset.jellyseerrSection = 'true';
 
         const title = root.document.createElement('h2');
-        title.className = 'sectionTitle sectionTitle-cards focuscontainer-x padded-right';
+        title.className = 'sectionTitle sectionTitle-cards focuscontainer-x padded-left';
         title.textContent = 'Recommended';
 
         const scroller = root.document.createElement('div');
-        scroller.className = 'padded-top-focusscale padded-bottom-focusscale no-padding emby-scroller';
+        scroller.className = 'padded-top-focusscale padded-bottom-focusscale padded-left emby-scroller';
         scroller.dataset.horizontal = 'true';
         scroller.dataset.centerfocus = 'card';
         scroller.dataset.scrollModeX = 'custom';
@@ -320,6 +321,18 @@
         }
     }
 
+    function insertCardInRankedOrder(track, card, index, cardIndexes) {
+        let nextCard = null;
+        for (const existingCard of track.children) {
+            if (cardIndexes.get(existingCard) > index) {
+                nextCard = existingCard;
+                break;
+            }
+        }
+        track.insertBefore(card, nextCard);
+        cardIndexes.set(card, index);
+    }
+
     async function buildExternalCard(entry, version, userId, container, cardFactory) {
         const jeApi = currentJeApi();
         const getDetails = entry.mediaType === 'movie' ? jeApi?.fetchMovieDetails : jeApi?.fetchTvShowDetails;
@@ -334,13 +347,6 @@
             console.warn('Watch Recommendations: failed to build a Seerr card', error);
             return null;
         }
-    }
-
-    async function buildEntryCard(entry, version, userId, container, cardFactory) {
-        if (!isCurrent(version, userId, container)) return null;
-        return entry.isInLibrary
-            ? buildLocalCard(entry)
-            : buildExternalCard(entry, version, userId, container, cardFactory);
     }
 
     async function loadRecommendations(container, userId, force = false) {
@@ -424,14 +430,29 @@
             const section = createSection(container);
             const track = section.querySelector('.wr-ktw-track');
             track.replaceChildren();
-            for (let index = 0; index < entries.length; index += 4) {
-                if (!isCurrent(version, userId, container)) return;
-                const cards = await Promise.all(entries.slice(index, index + 4)
-                    .map(entry => buildEntryCard(entry, version, userId, container, jeCardFactory)));
-                if (!isCurrent(version, userId, container)) return;
-                cards.filter(Boolean).forEach(card => track.appendChild(card));
-                section._wrScrollControls?.update();
-            }
+            const cardIndexes = new WeakMap();
+            const externalEntries = [];
+            entries.forEach((entry, index) => {
+                if (entry.isInLibrary) {
+                    const card = buildLocalCard(entry);
+                    if (card) insertCardInRankedOrder(track, card, index, cardIndexes);
+                } else {
+                    externalEntries.push({ entry, index });
+                }
+            });
+
+            let nextExternalIndex = 0;
+            const workerCount = Math.min(MAX_CONCURRENT_SEERR_LOOKUPS, externalEntries.length);
+            await Promise.all(Array.from({ length: workerCount }, async () => {
+                while (nextExternalIndex < externalEntries.length) {
+                    if (!isCurrent(version, userId, container)) return;
+                    const { entry, index } = externalEntries[nextExternalIndex++];
+                    const card = await buildExternalCard(entry, version, userId, container, jeCardFactory);
+                    if (!isCurrent(version, userId, container)) return;
+                    if (card) insertCardInRankedOrder(track, card, index, cardIndexes);
+                    section._wrScrollControls?.update();
+                }
+            }));
 
             if (!track.childElementCount) removeRecommendationSection(container);
             lastLoadSucceeded = true;

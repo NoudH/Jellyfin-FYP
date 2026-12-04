@@ -60,6 +60,15 @@ class FakeElement {
         return child;
     }
 
+    insertBefore(child, referenceChild) {
+        child.parentElement?.removeChild(child);
+        const index = referenceChild ? this.children.indexOf(referenceChild) : -1;
+        if (index < 0) this.children.push(child);
+        else this.children.splice(index, 0, child);
+        child.parentElement = this;
+        return child;
+    }
+
     append(...children) {
         children.forEach(child => this.appendChild(child));
     }
@@ -175,7 +184,13 @@ class FakeDocument {
     }
 }
 
-function createBrowserHarness({ includeExternal = false, failSeerrLoad = false } = {}) {
+function createBrowserHarness({
+    includeExternal = false,
+    failSeerrLoad = false,
+    recommendationsFixture,
+    libraryItemsFixture,
+    deferExternalDetails = false
+} = {}) {
     const document = new FakeDocument();
     const timers = [];
     const intervals = [];
@@ -183,6 +198,7 @@ function createBrowserHarness({ includeExternal = false, failSeerrLoad = false }
     let requestBatch = 0;
     let requestCount = 0;
     const warnings = [];
+    const deferredExternalDetails = [];
     const recommendationId = 'c0d99bc7664544f6b8f2f47d8829c9b0';
     const recommendations = [{
         score: 0.9,
@@ -197,14 +213,20 @@ function createBrowserHarness({ includeExternal = false, failSeerrLoad = false }
         }
     }];
     if (includeExternal) recommendations.push(recommendation('external-id', 'Movie', { tmdbId: 777 }));
-    const libraryItems = [{ Id: recommendationId, Type: 'Movie', Name: 'Local movie' }];
+    const recommendationResults = recommendationsFixture || recommendations;
+    const libraryItems = libraryItemsFixture || [{ Id: recommendationId, Type: 'Movie', Name: 'Local movie' }];
     let jeEnsureCalls = 0;
     let jeCardsCreated = 0;
     const jellyfinEnhanced = includeExternal ? {
         jellyseerrAPI: {
             checkUserStatus: async () => ({ active: true, userFound: true }),
             requestMedia: async () => {},
-            fetchMovieDetails: async () => ({ title: 'External movie', posterPath: '/external.jpg' })
+            fetchMovieDetails: async () => {
+                const details = { title: 'External movie', posterPath: '/external.jpg' };
+                if (!deferExternalDetails) return details;
+                return new Promise(resolve => deferredExternalDetails.push(() => resolve(details)));
+            },
+            fetchTvShowDetails: async () => ({ title: 'External show', posterPath: '/external.jpg' })
         },
         internals: { jellyseerrUi: {} },
         loader: {
@@ -213,9 +235,11 @@ function createBrowserHarness({ includeExternal = false, failSeerrLoad = false }
                 assert.equal(group[0], 'seerr');
                 jeEnsureCalls++;
                 if (failSeerrLoad) throw new Error('JE Seerr module unavailable');
-                jellyfinEnhanced.internals.jellyseerrUi.createJellyseerrCard = () => {
+                jellyfinEnhanced.internals.jellyseerrUi.createJellyseerrCard = item => {
                     jeCardsCreated++;
-                    return new FakeElement('div');
+                    const card = new FakeElement('div');
+                    card.dataset.cardId = String(item.id);
+                    return card;
                 };
             }
         }
@@ -229,7 +253,7 @@ function createBrowserHarness({ includeExternal = false, failSeerrLoad = false }
             getCurrentUserId: () => 'user-id',
             getUrl: path => `/${path}`,
             getJSON: url => {
-                const result = url.includes('/items') ? { Items: libraryItems } : { recommendations };
+                const result = url.includes('/items') ? { Items: libraryItems } : { recommendations: recommendationResults };
                 const currentBatch = requestBatch;
                 requestCount++;
                 if (currentBatch === 0) {
@@ -238,7 +262,13 @@ function createBrowserHarness({ includeExternal = false, failSeerrLoad = false }
                 return Promise.resolve(result);
             }
         },
-        cardBuilder: { buildCard: () => new FakeElement('div') },
+        cardBuilder: {
+            buildCard: item => {
+                const card = new FakeElement('div');
+                card.dataset.cardId = String(item?.Id);
+                return card;
+            }
+        },
         setTimeout: callback => {
             timers.push(callback);
             return timers.length;
@@ -268,6 +298,10 @@ function createBrowserHarness({ includeExternal = false, failSeerrLoad = false }
         jeEnsureCalls: () => jeEnsureCalls,
         jeCardsCreated: () => jeCardsCreated,
         warnings: () => warnings,
+        deferredExternalDetails,
+        releaseExternalDetails() {
+            deferredExternalDetails.splice(0).forEach(resolve => resolve());
+        },
         startSecondBatch() {
             requestBatch = 1;
         },
@@ -396,6 +430,48 @@ test('keeps local cards when JE cannot load its Seerr card module', async () => 
     assert.equal(harness.jeCardsCreated(), 0);
     assert.equal(track.childElementCount, 1);
     assert.equal(harness.warnings().length, 1);
+});
+
+test('renders local recommendations while Seerr cards are still loading, then preserves all ranked cards', async () => {
+    const recommendationResults = Array.from({ length: 20 }, (_, index) => {
+        if (index % 2 === 0) {
+            return recommendation(`local-${index}`, 'Movie', { inLibrary: true, score: 1 - index / 100 });
+        }
+        return recommendation(`external-${index}`, 'Movie', { tmdbId: 1000 + index, score: 1 - index / 100 });
+    });
+    const libraryItems = recommendationResults
+        .filter(result => result.item.isInLibrary)
+        .map(result => ({ Id: result.item.id, Type: 'Movie', Name: result.item.name }));
+    const harness = createBrowserHarness({
+        includeExternal: true,
+        recommendationsFixture: recommendationResults,
+        libraryItemsFixture: libraryItems,
+        deferExternalDetails: true
+    });
+    const body = new FakeElement('body');
+    body.isDocumentBody = true;
+    const container = new FakeElement('div');
+    body.appendChild(container);
+    harness.document.container = container;
+    harness.document.body = body;
+    harness.document.readyState = 'interactive';
+    harness.startSecondBatch();
+    harness.document.dispatch('DOMContentLoaded');
+    harness.flushTimers();
+    await settleBrowserTasks();
+
+    const track = container.querySelector('[data-wr-ktw-id="watch-recommendations-kefintweaks"]')
+        ?.querySelector('.wr-ktw-track');
+    assert.ok(track);
+    assert.equal(track.childElementCount, 10, 'all local cards should appear without waiting for Seerr');
+
+    for (let batch = 0; batch < 5; batch++) {
+        harness.releaseExternalDetails();
+        await settleBrowserTasks();
+    }
+    assert.equal(track.childElementCount, 20, 'all local and external cards should eventually appear');
+    assert.deepEqual(track.children.map(card => card.dataset.cardId), recommendationResults.map(result =>
+        result.item.isInLibrary ? result.item.id : result.item.providerIds.Tmdb));
 });
 
 test('preserves ranked mixed order and resolves library recommendations to DTOs', () => {
