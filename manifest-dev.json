@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "0.2612.0413.5217",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/NoudH/Jellyfin-FYP/releases/download/dev-0.2612.0413.5217/Jellyfin.Plugin.WatchRecommendations_0.2612.0413.5217.zip",
+        "checksum": "d17eddad84da1c31d354d57109207869",
+        "timestamp": "2026-12-04T13:52:17Z",
+        "changelog": "Development build from Dev commit fb0a8f0."
+      },
+      {
         "version": "0.2612.0413.4407",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/NoudH/Jellyfin-FYP/releases/download/dev-0.2612.0413.4407/Jellyfin.Plugin.WatchRecommendations_0.2612.0413.4407.zip",
