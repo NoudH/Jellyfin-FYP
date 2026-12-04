@@ -29,6 +29,7 @@ public class RecommendationsRefreshServiceTests
             var service = new RecommendationsRefreshService(
                 source,
                 seerrProvider,
+                new FakeWeightsProvider(RecommendationWeights.Default),
                 new RecommendationRanker(),
                 cache,
                 NullLogger<RecommendationsRefreshService>.Instance);
@@ -57,6 +58,7 @@ public class RecommendationsRefreshServiceTests
             var service = new RecommendationsRefreshService(
                 new FakeDataSource(Guid.NewGuid()),
                 new FakeSeerrCandidateProvider(),
+                new FakeWeightsProvider(RecommendationWeights.Default),
                 new RecommendationRanker(),
                 cache,
                 NullLogger<RecommendationsRefreshService>.Instance);
@@ -93,6 +95,7 @@ public class RecommendationsRefreshServiceTests
             var service = new RecommendationsRefreshService(
                 new FakeDataSource(userId),
                 new FakeSeerrCandidateProvider(exception: new InvalidOperationException("Provider unavailable")),
+                new FakeWeightsProvider(RecommendationWeights.Default),
                 new RecommendationRanker(),
                 cache,
                 NullLogger<RecommendationsRefreshService>.Instance);
@@ -102,6 +105,41 @@ public class RecommendationsRefreshServiceTests
             var recommendations = cache.Get(userId)!.Recommendations;
             Assert.Contains(recommendations, recommendation => recommendation.Item.Name == "new");
             Assert.DoesNotContain(recommendations, recommendation => recommendation.Item.Name == "previous");
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task RefreshUsesConfiguredWeights()
+    {
+        var root = Path.Combine(AppContext.BaseDirectory, $"recommendations-weights-test-{Guid.NewGuid():N}");
+        var userId = Guid.NewGuid();
+        try
+        {
+            var cache = new RecommendationCacheStore(root);
+            var service = new RecommendationsRefreshService(
+                new FakeDataSource(userId),
+                new FakeSeerrCandidateProvider(),
+                new FakeWeightsProvider(new RecommendationWeights
+                {
+                    SimilarityWeight = 0,
+                    RatingWeight = 0,
+                    RecencyWeight = 0,
+                    InLibraryBoost = 0
+                }),
+                new RecommendationRanker(),
+                cache,
+                NullLogger<RecommendationsRefreshService>.Instance);
+
+            await service.RefreshAllUsersAsync(new NoOpProgress(), CancellationToken.None);
+
+            Assert.Equal(0, cache.Get(userId)!.Recommendations.Single().Score);
         }
         finally
         {
@@ -143,6 +181,18 @@ public class RecommendationsRefreshServiceTests
         public void Report(double value)
         {
         }
+    }
+
+    private sealed class FakeWeightsProvider : IRecommendationWeightsProvider
+    {
+        private readonly RecommendationWeights _weights;
+
+        public FakeWeightsProvider(RecommendationWeights weights)
+        {
+            _weights = weights;
+        }
+
+        public RecommendationWeights GetWeights() => _weights;
     }
 
     private sealed class FakeSeerrCandidateProvider : ISeerrCandidateProvider

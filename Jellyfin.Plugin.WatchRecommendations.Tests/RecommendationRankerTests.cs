@@ -74,6 +74,98 @@ public class RecommendationRankerTests
     }
 
     [Fact]
+    public void GivesInLibraryCandidatesASmallScoreBoost()
+    {
+        var profile = new RecommendationProfile
+        {
+            History = [new RecommendationTitle { MediaType = "Movie", Genres = ["Action"] }],
+            Candidates =
+            [
+                Candidate("external", "Movie", ["Action", "Drama"], isInLibrary: false),
+                Candidate("local", "Movie", ["Action", "Drama"])
+            ]
+        };
+
+        var ranked = new RecommendationRanker().Rank(profile);
+
+        Assert.Equal(new[] { "local", "external" }, ranked.Select(result => result.Item.Id));
+        Assert.Equal(0.03, ranked[0].Score - ranked[1].Score, precision: 10);
+
+        var withoutOtherSignals = new RecommendationRanker().Rank(new RecommendationProfile
+        {
+            Candidates =
+            [
+                Candidate("external-no-signals", "Movie", [], isInLibrary: false),
+                Candidate("local-no-signals", "Movie", [])
+            ]
+        });
+
+        Assert.Equal(new[] { "local-no-signals", "external-no-signals" }, withoutOtherSignals.Select(result => result.Item.Id));
+    }
+
+    [Fact]
+    public void UsesConfiguredWeightsAndSanitizesInvalidValues()
+    {
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var similarityCandidate = Candidate("similarity", "Movie", ["Action"]);
+        similarityCandidate.CommunityRating = 0;
+        similarityCandidate.PremiereDate = now.AddYears(-10);
+        var ratingCandidate = Candidate("rating", "Movie", ["Romance"]);
+        ratingCandidate.CommunityRating = 10;
+        ratingCandidate.PremiereDate = now;
+        var profile = new RecommendationProfile
+        {
+            History = [new RecommendationTitle
+            {
+                MediaType = "Movie",
+                Genres = ["Action"],
+                Completion = 1,
+                UserRating = 10,
+                LastPlayedUtc = now
+            }],
+            Candidates = [similarityCandidate, ratingCandidate]
+        };
+
+        var defaults = new RecommendationRanker().Rank(profile, nowUtc: now);
+        var ratingFocused = new RecommendationRanker().Rank(profile, nowUtc: now, weights: new RecommendationWeights
+        {
+            SimilarityWeight = 0,
+            RatingWeight = 1,
+            RecencyWeight = 0,
+            InLibraryBoost = 0
+        });
+
+        Assert.Equal("similarity", defaults[0].Item.Id);
+        Assert.Equal("rating", ratingFocused[0].Item.Id);
+
+        var sanitized = new RecommendationWeights
+        {
+            SimilarityWeight = double.NaN,
+            RatingWeight = -1,
+            RecencyWeight = 2,
+            InLibraryBoost = double.PositiveInfinity
+        }.Sanitize();
+
+        Assert.Equal(0.75, sanitized.SimilarityWeight);
+        Assert.Equal(0, sanitized.RatingWeight);
+        Assert.Equal(1, sanitized.RecencyWeight);
+        Assert.Equal(0.03, sanitized.InLibraryBoost);
+        Assert.All(new RecommendationRanker().Rank(profile, nowUtc: now, weights: sanitized),
+            result => Assert.True(double.IsFinite(result.Score)));
+    }
+
+    [Fact]
+    public void RecommendationWeightsMatchTheExistingRankingDefaults()
+    {
+        var configuration = new Jellyfin.Plugin.WatchRecommendations.Configuration.PluginConfiguration();
+
+        Assert.Equal(RecommendationWeights.Default.SimilarityWeight, configuration.SimilarityWeight);
+        Assert.Equal(RecommendationWeights.Default.RatingWeight, configuration.RatingWeight);
+        Assert.Equal(RecommendationWeights.Default.RecencyWeight, configuration.RecencyWeight);
+        Assert.Equal(RecommendationWeights.Default.InLibraryBoost, configuration.InLibraryBoost);
+    }
+
+    [Fact]
     public void ExcludesExternalCandidateMatchingWatchedTmdbIdentity()
     {
         var profile = new RecommendationProfile
@@ -93,7 +185,8 @@ public class RecommendationRankerTests
         List<string> genres,
         string? tmdbId = null,
         bool isStarted = false,
-        bool isWatched = false) =>
+        bool isWatched = false,
+        bool isInLibrary = true) =>
         new()
         {
             Id = id,
@@ -103,7 +196,7 @@ public class RecommendationRankerTests
             ProviderIds = tmdbId is null
                 ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Tmdb"] = tmdbId },
-            IsInLibrary = true,
+            IsInLibrary = isInLibrary,
             IsStarted = isStarted,
             IsWatched = isWatched
         };

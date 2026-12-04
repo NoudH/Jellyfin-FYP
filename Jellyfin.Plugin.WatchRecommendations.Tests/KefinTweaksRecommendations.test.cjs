@@ -189,7 +189,8 @@ function createBrowserHarness({
     failSeerrLoad = false,
     recommendationsFixture,
     libraryItemsFixture,
-    deferExternalDetails = false
+    deferExternalDetails = false,
+    deferJeStatus = false
 } = {}) {
     const document = new FakeDocument();
     const timers = [];
@@ -199,6 +200,7 @@ function createBrowserHarness({
     let requestCount = 0;
     const warnings = [];
     const deferredExternalDetails = [];
+    const deferredJeStatuses = [];
     const recommendationId = 'c0d99bc7664544f6b8f2f47d8829c9b0';
     const recommendations = [{
         score: 0.9,
@@ -219,7 +221,10 @@ function createBrowserHarness({
     let jeCardsCreated = 0;
     const jellyfinEnhanced = includeExternal ? {
         jellyseerrAPI: {
-            checkUserStatus: async () => ({ active: true, userFound: true }),
+            checkUserStatus: async () => {
+                if (!deferJeStatus) return { active: true, userFound: true };
+                return new Promise(resolve => deferredJeStatuses.push(() => resolve({ active: true, userFound: true })));
+            },
             requestMedia: async () => {},
             fetchMovieDetails: async () => {
                 const details = { title: 'External movie', posterPath: '/external.jpg' };
@@ -299,6 +304,10 @@ function createBrowserHarness({
         jeCardsCreated: () => jeCardsCreated,
         warnings: () => warnings,
         deferredExternalDetails,
+        deferredJeStatuses,
+        releaseJeStatus() {
+            deferredJeStatuses.splice(0).forEach(resolve => resolve());
+        },
         releaseExternalDetails() {
             deferredExternalDetails.splice(0).forEach(resolve => resolve());
         },
@@ -407,6 +416,31 @@ test('loads JE Seerr cards on the home screen before rendering external recommen
     assert.equal(harness.jeEnsureCalls(), 1, 'JE should load its lazy Seerr card module');
     assert.equal(harness.jeCardsCreated(), 1, 'the JE card factory should render the external title');
     assert.equal(track.childElementCount, 2, 'local and Seerr cards should appear together');
+});
+
+test('renders local recommendations while JE user status is still loading', async () => {
+    const harness = createBrowserHarness({ includeExternal: true, deferJeStatus: true });
+    const body = new FakeElement('body');
+    body.isDocumentBody = true;
+    const container = new FakeElement('div');
+    body.appendChild(container);
+    harness.document.container = container;
+    harness.document.body = body;
+    harness.document.readyState = 'interactive';
+    harness.startSecondBatch();
+    harness.document.dispatch('DOMContentLoaded');
+    harness.flushTimers();
+    await settleBrowserTasks();
+
+    const track = container.querySelector('[data-wr-ktw-id="watch-recommendations-kefintweaks"]')
+        ?.querySelector('.wr-ktw-track');
+    assert.ok(track, 'local cards should not wait for JE user status');
+    assert.equal(track.childElementCount, 1);
+    assert.equal(track.children[0].dataset.cardId, 'c0d99bc7664544f6b8f2f47d8829c9b0');
+
+    harness.releaseJeStatus();
+    await settleBrowserTasks();
+    assert.equal(track.childElementCount, 2, 'the external card should join after JE is ready');
 });
 
 test('keeps local cards when JE cannot load its Seerr card module', async () => {

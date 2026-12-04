@@ -10,6 +10,7 @@ Build a Jellyfin plugin that periodically computes personalized movie and series
 ### Functional Requirements
 - Recalculate each user's recommendations in a Jellyfin scheduled task; let administrators configure its trigger cadence through Jellyfin's Scheduled Tasks controls and allow manual runs.
 - Use a hybrid ranking that combines similarity to watched titles with available completion, recency, and rating signals; ratings are optional.
+- Let administrators adjust the recommendation signal weights through the plugin's configuration page.
 - Exclude titles already watched by that user and deduplicate candidates.
 - Without an available JE Seerr integration, rank only unwatched items in that user's Jellyfin library.
 - When JE is installed, Seerr is configured, and the relevant integration is usable, include off-library Seerr candidates in the scheduled result cache and offer JE's request action in the view.
@@ -37,6 +38,7 @@ The root contains `Jellyfin-FYP.sln` but no plugin implementation. The read-only
 ### Key Decisions
 - Move history retrieval, candidate generation, scoring, and refresh orchestration to plugin server services. An `IScheduledTask` implementation processes users independently and uses Jellyfin's scheduled-task trigger settings so administrators can configure cadence and run it manually.
 - Compute a hybrid score from watched-title metadata similarity and available user signals (completion, recency, ratings); use unwatched local movies and series as the baseline candidate set.
+- Store administrator-configurable ranking weights in plugin configuration and validate/normalize them before scoring, while retaining sensible defaults.
 - Store computed results per Jellyfin user in a plugin-owned cache, persisted under Jellyfin's plugin data path and held in memory for API reads. Replace a user's cache only after a successful refresh so a partial failure does not erase the last usable results.
 - Add an authenticated recommendations API that derives the user ID from the Jellyfin request identity, returns only that user's cached results, and exposes refresh metadata. The browser only fetches and renders the response; it does not rank or load watch history.
 - For optional off-library candidates, isolate the scheduled-task Seerr proxy behind a server-side provider that is enabled only when JE is installed and uses JE's existing Seerr configuration and per-user linkage; keep JE's browser API for poster rendering and request submission. Do not add a separate Seerr configuration or credentials. If JE is unavailable, unconfigured, or cannot be accessed safely, retain local-only cached recommendations.
@@ -76,6 +78,7 @@ JE's Seerr proxy actions are authenticated controller routes, not a documented c
 ### Validation Approach
 - Build the plugin and solution; verify the scheduled task, controller endpoint, and embedded view are registered and packaged.
 - Use deterministic fixtures to test hybrid scoring, optional ratings, mixed movies/series, duplicate provider IDs, and watched-item exclusion.
+- Verify configured ranking weights affect ordering, defaults are preserved, and invalid or zero-total weights are handled safely.
 - Exercise per-user refresh/cache behavior, persisted cache reload, cancellation/failure handling, and endpoint authorization with multiple Jellyfin users.
 - Mock the JE provider states: plugin absent, Seerr disabled/unlinked, server-side call succeeds, and call fails; verify request handoff remains optional in the UI.
 - Validate the optional KefinTweaks script's user scoping, mixed item ordering, duplicate-row prevention, graceful JE fallback, and JE poster/request calls.
@@ -143,3 +146,10 @@ Refine the mixed strip to use the same Jellyfin card and interaction patterns as
 - Keep both kinds of recommendations together in rank order rather than splitting them into separate rows.
 - Remove match percentages and implementation details such as cache terminology from user-facing text; use short, plain labels and concise empty/error states.
 - Update focused integration tests and documentation to reflect the final row and text behavior; keep `External` read-only.
+
+### ✓ Step 8: Add administrator-configurable ranking weights
+Administrators can tune recommendation ranking signals through the standard Jellyfin plugin configuration page, and the scheduled ranker uses the saved values.
+
+- Add validated default weight settings to `PluginConfiguration` and expose them in the plugin's native configuration UI.
+- Pass the configured weights into ranking and safely normalize enabled signal weights.
+- Add tests for defaults, changed weights, invalid bounds, and zero/optional signals.

@@ -396,6 +396,18 @@
                 }));
             }
 
+            const localEntries = buildRecommendationEntries(recommendations, libraryItems, false);
+            if (localEntries.length) {
+                const localSection = createSection(container);
+                const localTrack = localSection.querySelector('.wr-ktw-track');
+                localTrack.replaceChildren();
+                localEntries.forEach(entry => {
+                    const card = buildLocalCard(entry);
+                    if (card) localTrack.appendChild(card);
+                });
+                localSection._wrScrollControls?.update();
+            }
+
             const hasExternal = recommendations.some(result => {
                 const item = read(result, 'item', 'Item');
                 return item && !read(item, 'isInLibrary', 'IsInLibrary');

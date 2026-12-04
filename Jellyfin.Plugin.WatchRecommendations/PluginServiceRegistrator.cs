@@ -18,6 +18,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
                 UseCookies = false
             });
         serviceCollection.AddSingleton<RecommendationRanker>();
+        serviceCollection.AddSingleton<IRecommendationWeightsProvider, PluginRecommendationWeightsProvider>();
         serviceCollection.AddSingleton<RecommendationDataSource>();
         serviceCollection.AddSingleton<IRecommendationItemsProvider, RecommendationItemsProvider>();
         serviceCollection.AddSingleton<IRecommendationDataSource>(provider => provider.GetRequiredService<RecommendationDataSource>());

@@ -4,14 +4,11 @@ namespace Jellyfin.Plugin.WatchRecommendations.Services;
 
 public sealed class RecommendationRanker
 {
-    private const double SimilarityWeight = 0.75;
-    private const double RatingWeight = 0.15;
-    private const double RecencyWeight = 0.10;
-
     public IReadOnlyList<ScoredRecommendation> Rank(
         RecommendationProfile profile,
         int maximumResults = 50,
-        DateTime? nowUtc = null)
+        DateTime? nowUtc = null,
+        RecommendationWeights? weights = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         if (maximumResults <= 0)
@@ -20,6 +17,7 @@ public sealed class RecommendationRanker
         }
 
         var now = nowUtc ?? DateTime.UtcNow;
+        var rankingWeights = (weights ?? RecommendationWeights.Default).Sanitize();
         var history = profile.History ?? new List<RecommendationTitle>();
         var historyIdentities = history
             .Select(GetIdentity)
@@ -33,7 +31,7 @@ public sealed class RecommendationRanker
                 .First());
 
         return candidates
-            .Select(item => new ScoredRecommendation { Item = item, Score = Score(item, history, now) })
+            .Select(item => new ScoredRecommendation { Item = item, Score = Score(item, history, now, rankingWeights) })
             .OrderByDescending(result => result.Score)
             .ThenBy(result => result.Item.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(result => GetIdentity(result.Item), StringComparer.OrdinalIgnoreCase)
@@ -56,7 +54,11 @@ public sealed class RecommendationRanker
         return $"{item.MediaType}:jellyfin:{item.Id}";
     }
 
-    private static double Score(RecommendationTitle candidate, IReadOnlyList<RecommendationTitle> history, DateTime now)
+    private static double Score(
+        RecommendationTitle candidate,
+        IReadOnlyList<RecommendationTitle> history,
+        DateTime now,
+        RecommendationWeights weights)
     {
         var similarity = history.Count == 0
             ? 0
@@ -67,27 +69,28 @@ public sealed class RecommendationRanker
         var releaseDate = candidate.PremiereDate ?? candidate.DateAddedUtc;
         var hasRecency = releaseDate.HasValue;
 
-        var totalWeight = (history.Count == 0 ? 0 : SimilarityWeight)
-            + (hasRating ? RatingWeight : 0)
-            + (hasRecency ? RecencyWeight : 0);
-        if (totalWeight == 0)
-        {
-            return 0;
-        }
+        var totalWeight = (history.Count == 0 ? 0 : weights.SimilarityWeight)
+            + (hasRating ? weights.RatingWeight : 0)
+            + (hasRecency ? weights.RecencyWeight : 0);
 
-        var score = history.Count == 0 ? 0 : similarity * SimilarityWeight;
+        var score = history.Count == 0 ? 0 : similarity * weights.SimilarityWeight;
         if (rating.HasValue)
         {
-            score += Math.Clamp(rating.Value / 10d, 0, 1) * RatingWeight;
+            score += Math.Clamp(rating.Value / 10d, 0, 1) * weights.RatingWeight;
         }
 
         if (releaseDate.HasValue)
         {
             var ageDays = Math.Max(0, (now - releaseDate.Value.ToUniversalTime()).TotalDays);
-            score += Math.Exp(-ageDays / (365.25 * 12)) * RecencyWeight;
+            score += Math.Exp(-ageDays / (365.25 * 12)) * weights.RecencyWeight;
         }
 
-        return score / totalWeight;
+        if (totalWeight > 0)
+        {
+            score /= totalWeight;
+        }
+
+        return Math.Clamp(score + (candidate.IsInLibrary ? weights.InLibraryBoost : 0), 0, 1);
     }
 
     private static double MetadataSimilarity(RecommendationTitle candidate, RecommendationTitle seed)

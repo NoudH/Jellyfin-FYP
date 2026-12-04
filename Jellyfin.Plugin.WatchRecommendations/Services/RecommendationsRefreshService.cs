@@ -7,6 +7,7 @@ public sealed class RecommendationsRefreshService
 {
     private readonly IRecommendationDataSource _dataSource;
     private readonly ISeerrCandidateProvider _seerrCandidateProvider;
+    private readonly IRecommendationWeightsProvider _weightsProvider;
     private readonly RecommendationRanker _ranker;
     private readonly RecommendationCacheStore _cacheStore;
     private readonly ILogger<RecommendationsRefreshService> _logger;
@@ -14,12 +15,14 @@ public sealed class RecommendationsRefreshService
     public RecommendationsRefreshService(
         IRecommendationDataSource dataSource,
         ISeerrCandidateProvider seerrCandidateProvider,
+        IRecommendationWeightsProvider weightsProvider,
         RecommendationRanker ranker,
         RecommendationCacheStore cacheStore,
         ILogger<RecommendationsRefreshService> logger)
     {
         _dataSource = dataSource;
         _seerrCandidateProvider = seerrCandidateProvider;
+        _weightsProvider = weightsProvider;
         _ranker = ranker;
         _cacheStore = cacheStore;
         _logger = logger;
@@ -34,6 +37,7 @@ public sealed class RecommendationsRefreshService
             return;
         }
 
+        var weights = _weightsProvider.GetWeights();
         for (var index = 0; index < userIds.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -65,7 +69,7 @@ public sealed class RecommendationsRefreshService
                 {
                     UserId = userId,
                     RefreshedAtUtc = now,
-                    Recommendations = _ranker.Rank(profile, nowUtc: now).ToList()
+                    Recommendations = _ranker.Rank(profile, nowUtc: now, weights: weights).ToList()
                 };
                 await _cacheStore.ReplaceUserAsync(result, cancellationToken).ConfigureAwait(false);
             }

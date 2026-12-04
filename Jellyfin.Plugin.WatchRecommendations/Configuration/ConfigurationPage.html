@@ -1,0 +1,101 @@
+<div data-role="page" class="page type-interior pluginConfigurationPage">
+  <div data-role="content">
+    <section class="wr-settings">
+      <h1>Watch Recommendations</h1>
+      <p>Choose how much each signal affects recommendations. Available signals are normalized automatically, so the weights do not need to add up to 100%.</p>
+      <form class="wr-settings-form">
+        <div class="inputContainer">
+          <label for="similarityWeight">Watched-title similarity (%)</label>
+          <input id="similarityWeight" type="number" min="0" max="100" step="1" required />
+          <div class="fieldDescription">How strongly genres and tags from your viewing history affect the result.</div>
+        </div>
+        <div class="inputContainer">
+          <label for="ratingWeight">Rating (%)</label>
+          <input id="ratingWeight" type="number" min="0" max="100" step="1" required />
+          <div class="fieldDescription">How much community or user ratings affect the result.</div>
+        </div>
+        <div class="inputContainer">
+          <label for="recencyWeight">Release recency (%)</label>
+          <input id="recencyWeight" type="number" min="0" max="100" step="1" required />
+          <div class="fieldDescription">How much newer releases are preferred.</div>
+        </div>
+        <div class="inputContainer">
+          <label for="inLibraryBoost">In-library preference (%)</label>
+          <input id="inLibraryBoost" type="number" min="0" max="100" step="1" required />
+          <div class="fieldDescription">A small score bonus for titles already available in Jellyfin.</div>
+        </div>
+        <button class="raised button-submit" type="submit">Save</button>
+        <p class="wr-settings-status" aria-live="polite"></p>
+      </form>
+    </section>
+  </div>
+</div>
+<style>
+  .wr-settings { max-width: 46rem; padding: 1.5rem; }
+  .wr-settings .inputContainer { margin: 1.25rem 0; }
+  .wr-settings input { max-width: 12rem; }
+  .wr-settings-status { min-height: 1.5em; }
+</style>
+<script>
+(function () {
+  const page = document.querySelector('.wr-settings');
+  if (!page || page.dataset.initialized === 'true') return;
+  page.dataset.initialized = 'true';
+
+  const pluginId = '2e8de290-51e4-4a2d-b148-73f43e48a72a';
+  const form = page.querySelector('.wr-settings-form');
+  const status = page.querySelector('.wr-settings-status');
+  const fields = [
+    { id: 'similarityWeight', property: 'SimilarityWeight', fallback: 75 },
+    { id: 'ratingWeight', property: 'RatingWeight', fallback: 15 },
+    { id: 'recencyWeight', property: 'RecencyWeight', fallback: 10 },
+    { id: 'inLibraryBoost', property: 'InLibraryBoost', fallback: 3 }
+  ];
+
+  function boundedPercent(value, fallback) {
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.min(100, Math.max(0, number)) : fallback;
+  }
+
+  async function loadConfiguration() {
+    status.textContent = 'Loading…';
+    try {
+      const configuration = await ApiClient.getPluginConfiguration(pluginId);
+      fields.forEach(field => {
+        const value = Number(configuration[field.property]);
+        const percent = Number.isFinite(value) ? value * 100 : field.fallback;
+        page.querySelector(`#${field.id}`).value = boundedPercent(percent, field.fallback);
+      });
+      status.textContent = '';
+    } catch (error) {
+      console.warn('Watch Recommendations: failed to load settings', error);
+      status.textContent = 'Could not load settings. Reload the page to try again.';
+    }
+  }
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    status.textContent = 'Saving…';
+    try {
+      const configuration = await ApiClient.getPluginConfiguration(pluginId);
+      fields.forEach(field => {
+        const input = page.querySelector(`#${field.id}`);
+        const percent = boundedPercent(input.value, field.fallback);
+        input.value = percent;
+        configuration[field.property] = percent / 100;
+      });
+      await ApiClient.updatePluginConfiguration(pluginId, configuration);
+      status.textContent = 'Saved. The next scheduled rebuild will use these settings.';
+    } catch (error) {
+      console.warn('Watch Recommendations: failed to save settings', error);
+      status.textContent = 'Could not save settings. Try again.';
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  void loadConfiguration();
+})();
+</script>

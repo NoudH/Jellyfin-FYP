@@ -18,5 +18,7 @@
   <ItemGroup>
     <None Remove="PluginPages\RecommendationsPage.html" />
     <EmbeddedResource Include="PluginPages\RecommendationsPage.html" />
+    <None Remove="Configuration\ConfigurationPage.html" />
+    <EmbeddedResource Include="Configuration\ConfigurationPage.html" />
   </ItemGroup>
 </Project>
