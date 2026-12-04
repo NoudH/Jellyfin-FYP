@@ -8,9 +8,7 @@ const pagePath = path.join(__dirname, '../Jellyfin.Plugin.WatchRecommendations/C
 const pageHtml = fs.readFileSync(pagePath, 'utf8');
 const projectPath = path.join(__dirname, '../Jellyfin.Plugin.WatchRecommendations/Jellyfin.Plugin.WatchRecommendations.csproj');
 const projectFile = fs.readFileSync(projectPath, 'utf8');
-const controllerPath = path.join(__dirname, '../Jellyfin.Plugin.WatchRecommendations/Configuration/ConfigurationPage.js');
-const script = fs.readFileSync(controllerPath, 'utf8')
-    .replace(/^export default class ConfigurationPage/m, 'class ConfigurationPage') + '\nConfigurationPage;';
+const script = pageHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 const fieldIds = [
     'similarityWeight',
     'ratingWeight',
@@ -20,13 +18,17 @@ const fieldIds = [
     'recentHistoryBoostDecayDays'
 ];
 
-test('loads page logic through the Jellyfin plugin controller instead of inline scripts', () => {
-    assert.match(pageHtml, /data-controller="__plugin\/Jellyfin\.Plugin\.WatchRecommendations\.Configuration\.ConfigurationPage\.js"/);
-    assert.doesNotMatch(pageHtml, /<script(?:\s|>)/i);
-    assert.match(projectFile, /<EmbeddedResource Include="Configuration\\ConfigurationPage\.js"\s*\/>/);
+test('uses a full HTML document with its inline script inside the Jellyfin page root', () => {
+    assert.match(pageHtml, /^<!DOCTYPE html>\s*<html lang="en">/);
+    assert.match(pageHtml, /<head>[\s\S]*<\/head>\s*<body>/);
+    assert.match(pageHtml, /<div data-role="page" class="page type-interior pluginConfigurationPage">/);
+    assert.match(pageHtml, /<script>[\s\S]*<\/script>\s*<\/div>\s*<\/body>\s*<\/html>$/);
+    assert.doesNotMatch(pageHtml, /data-controller=/);
+    assert.doesNotMatch(projectFile, /Configuration\\ConfigurationPage\.js/);
+    assert.ok(script);
 });
 
-function runPage(getPluginConfiguration, pageInitiallyAvailable = true, updatePluginConfiguration = async () => {}) {
+function runPage(getPluginConfiguration, updatePluginConfiguration = async () => {}) {
     const inputs = Object.fromEntries(fieldIds.map(id => {
         let value = '';
         const input = {};
@@ -38,24 +40,20 @@ function runPage(getPluginConfiguration, pageInitiallyAvailable = true, updatePl
     }));
     const status = { textContent: '' };
     const submitButton = { disabled: false };
-    let page = pageInitiallyAvailable ? createPage() : null;
+    const page = createPage();
     let submitHandler;
 
-    const ConfigurationPage = vm.runInNewContext(script, {
+    vm.runInNewContext(script, {
+        document: { querySelector: selector => selector === '.wr-settings' ? page : null },
         ApiClient: { getPluginConfiguration, updatePluginConfiguration },
         console: { warn() {} }
     });
-    if (page) new ConfigurationPage(page);
 
     return {
         inputs,
         status,
         values: () => fieldIds.map(id => inputs[id].value),
-        submit: event => submitHandler(event ?? { preventDefault() {} }),
-        attachPage() {
-            page = createPage();
-            new ConfigurationPage(page);
-        }
+        submit: event => submitHandler(event ?? { preventDefault() {} })
     };
 
     function createPage() {
@@ -73,9 +71,7 @@ function runPage(getPluginConfiguration, pageInitiallyAvailable = true, updatePl
                 return inputs[selector.slice(1)];
             }
         };
-        return {
-            querySelector: selector => selector === '.wr-settings' ? settings : null
-        };
+        return settings;
     }
 }
 
@@ -106,17 +102,13 @@ test('keeps defaults visible when settings cannot be loaded', async () => {
     assert.match(page.status.textContent, /Could not load settings/);
 });
 
-test('initializes against the view passed by Jellyfin when the controller loads', async () => {
+test('initializes settings when Jellyfin executes the script in the page root', async () => {
     let configurationRequests = 0;
     const page = runPage(async () => {
         configurationRequests++;
         return { SimilarityWeight: 0.4 };
-    }, false);
+    });
 
-    assert.deepEqual(page.values(), ['', '', '', '', '', '']);
-    assert.equal(configurationRequests, 0);
-
-    page.attachPage();
     assert.deepEqual(page.values(), ['75', '15', '10', '3', '25', '180']);
     assert.equal(configurationRequests, 1);
 
@@ -128,7 +120,6 @@ test('saves the recent-history boost as a fraction and decay as days', async () 
     let savedConfiguration;
     const page = runPage(
         async () => ({ SimilarityWeight: 0.75, RatingWeight: 0.15, RecencyWeight: 0.1, InLibraryBoost: 0.03 }),
-        true,
         async (_pluginId, configuration) => { savedConfiguration = { ...configuration }; }
     );
     await new Promise(resolve => setImmediate(resolve));
@@ -146,7 +137,6 @@ test('bounds recent-history settings before saving', async () => {
     let savedConfiguration;
     const page = runPage(
         async () => ({}),
-        true,
         async (_pluginId, configuration) => { savedConfiguration = { ...configuration }; }
     );
     await new Promise(resolve => setImmediate(resolve));
