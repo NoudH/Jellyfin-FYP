@@ -165,6 +165,18 @@ public class JellyfinEnhancedSeerrCandidateProviderTests
         Assert.Null(new JellyfinEnhancedSeerrConfigurationSource().GetConfiguration());
     }
 
+    [Fact]
+    public void ReadsTheLegacyJellyseerrBaseUrlConfiguration()
+    {
+        var configuration = JellyfinEnhancedSeerrConfigurationSource.ReadConfiguration(new LegacyJeConfiguration());
+
+        Assert.NotNull(configuration);
+        Assert.True(configuration.Enabled);
+        Assert.Equal("https://seerr.example", configuration.BaseUrls);
+        Assert.Equal("secret-key", configuration.ApiKey);
+        Assert.Equal(string.Empty, configuration.BlockedUserIds);
+    }
+
     private static JellyfinEnhancedSeerrCandidateProvider CreateProvider(
         SeerrIntegrationConfiguration configuration,
         IHttpClientFactory httpClientFactory,
@@ -210,6 +222,13 @@ public class JellyfinEnhancedSeerrCandidateProviderTests
         }
 
         public SeerrIntegrationConfiguration GetConfiguration() => _configuration;
+    }
+
+    private sealed class LegacyJeConfiguration
+    {
+        public bool JellyseerrEnabled { get; set; } = true;
+        public string JellyseerrBaseUrl { get; set; } = "https://seerr.example";
+        public string JellyseerrApiKey { get; set; } = "secret-key";
     }
 
     private sealed class RecordingFilter : ISeerrRecommendationsFilter

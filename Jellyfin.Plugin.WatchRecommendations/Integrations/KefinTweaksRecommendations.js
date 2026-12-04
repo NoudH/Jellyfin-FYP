@@ -1,7 +1,7 @@
 (function (root) {
     'use strict';
 
-    const MAX_RESULTS = 50;
+    const MAX_RESULTS = 20;
     const MAX_CONCURRENT_SEERR_LOOKUPS = 4;
     const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
     const SECTION_ID = 'watch-recommendations-kefintweaks';
@@ -325,7 +325,7 @@
 
         const title = root.document.createElement('h2');
         title.className = 'sectionTitle sectionTitle-cards focuscontainer-x padded-left';
-        title.textContent = 'Recommended';
+        title.textContent = 'Recommended for you';
 
         const scroller = root.document.createElement('div');
         scroller.className = 'padded-top-focusscale padded-bottom-focusscale padded-left emby-scroller';
@@ -368,11 +368,36 @@
 
     function buildLocalCard(entry) {
         try {
-            return root.cardBuilder?.buildCard?.(entry.libraryItem, false, 'portrait') || null;
+            const card = root.cardBuilder?.buildCard?.(entry.libraryItem, true, 'portrait') || null;
+            const imageContainer = card?.querySelector?.('.cardImageContainer');
+            const itemId = read(entry.libraryItem, 'id', 'Id');
+            if (imageContainer && itemId && !imageContainer.getAttribute?.('data-src')
+                && !imageContainer.style?.backgroundImage && typeof root.ApiClient?.getImageUrl === 'function') {
+                const imageUrl = root.ApiClient.getImageUrl(itemId, 'Primary', { maxWidth: 420 });
+                if (imageUrl) {
+                    imageContainer.setAttribute('data-src', imageUrl);
+                    imageContainer.style.backgroundImage = `url(${JSON.stringify(imageUrl)})`;
+                    imageContainer.classList.remove('defaultCardBackground');
+                    for (let index = 1; index <= 5; index++) {
+                        imageContainer.classList.remove(`defaultCardBackground${index}`);
+                    }
+                    imageContainer.querySelector('.cardImageIcon')?.remove();
+                }
+            }
+            return card;
         } catch (error) {
             console.warn('Watch Recommendations: failed to build a library card', error);
             return null;
         }
+    }
+
+    function ensureSeerrPoster(card) {
+        const imageContainer = card?.querySelector?.('.cardImageContainer');
+        const posterUrl = imageContainer?.dataset?.jePoster || imageContainer?.getAttribute?.('data-je-poster');
+        if (!posterUrl || !imageContainer?.style || imageContainer.style.backgroundImage) return;
+
+        const escapedUrl = String(posterUrl).replace(/["\\]/g, '\\$&');
+        imageContainer.style.backgroundImage = `url("${escapedUrl}")`;
     }
 
     function insertCardInRankedOrder(track, card, index, cardIndexes) {
@@ -399,7 +424,9 @@
             const details = await getDetails.call(jeApi, entry.tmdbId);
             if (!isCurrent(version, userId, container, 'external title details')) return null;
             const cardItem = toJellyseerrCardItem(entry, details);
-            return cardItem ? cardFactory.create.call(cardFactory.owner, cardItem, true, true) : null;
+            const card = cardItem ? cardFactory.create.call(cardFactory.owner, cardItem, true, true) : null;
+            ensureSeerrPoster(card);
+            return card;
         } catch (error) {
             console.warn('Watch Recommendations: failed to build a Seerr card', error);
             return null;
@@ -498,6 +525,7 @@
                         immediateLocalCards++;
                     }
                 });
+                root.cardBuilder?.registerLazyImagesIn?.(localTrack);
                 localSection._wrScrollControls?.update();
                 log('rendered in-library recommendations while optional services load', {
                     matchedItems: localEntries.length,
@@ -583,6 +611,7 @@
                     externalEntries.push({ entry, index });
                 }
             });
+            root.cardBuilder?.registerLazyImagesIn?.(track);
 
             let nextExternalIndex = 0;
             const workerCount = Math.min(MAX_CONCURRENT_SEERR_LOOKUPS, externalEntries.length);

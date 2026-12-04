@@ -336,6 +336,58 @@ public class RecommendationRankerTests
         Assert.Empty(ranked);
     }
 
+    [Fact]
+    public void ExcludesExternalCandidateWhenAnyProviderIdentityMatchesHistory()
+    {
+        var watched = Candidate("watched-library-id", "Movie", ["Drama"], "123");
+        watched.ProviderIds["Imdb"] = "tt1234567";
+        var duplicate = Candidate("different-tmdb-id", "Movie", ["Drama"], "456", isInLibrary: false);
+        duplicate.ProviderIds["Imdb"] = "tt1234567";
+        var profile = new RecommendationProfile
+        {
+            History = [watched],
+            Candidates = [duplicate]
+        };
+
+        var ranked = new RecommendationRanker().Rank(profile);
+
+        Assert.Empty(ranked);
+    }
+
+    [Theory]
+    [InlineData("Movie")]
+    [InlineData("Series")]
+    public void ExcludesSeerrCandidateMatchingRecentlyWatchedTitleWithoutProviderId(string mediaType)
+    {
+        var year = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var watched = new RecommendationTitle
+        {
+            Id = "jellyfin-watched-id",
+            MediaType = mediaType,
+            Name = "The Recently Watched Title",
+            Genres = ["Drama"],
+            PremiereDate = year,
+            LastPlayedUtc = year.AddDays(10)
+        };
+        var seerrDuplicate = Candidate("seerr-tmdb-id", mediaType, ["Drama"], "123", isInLibrary: false);
+        seerrDuplicate.Name = "The Recently Watched Title";
+        seerrDuplicate.PremiereDate = year;
+        var profile = new RecommendationProfile
+        {
+            History = [watched],
+            Candidates =
+            [
+                seerrDuplicate,
+                Candidate("similar-unwatched-title", mediaType, ["Drama"], isInLibrary: false)
+            ]
+        };
+
+        var ranked = new RecommendationRanker().Rank(profile);
+
+        Assert.DoesNotContain(ranked, result => result.Item.Id == "seerr-tmdb-id");
+        Assert.Contains(ranked, result => result.Item.Id == "similar-unwatched-title");
+    }
+
     private static RecommendationTitle Candidate(
         string id,
         string mediaType,

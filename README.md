@@ -50,7 +50,7 @@ script.async = true;
 document.head.appendChild(script);
 ```
 
-For builds from `Dev`, replace `@master` with `@Dev`. The row uses normal Jellyfin cards for library titles and JE's Seerr cards for off-library titles, including JE's poster and request controls. If JE is unavailable, only library titles appear. Disable the custom endpoint row above to avoid duplicates.
+For builds from `Dev`, replace `@master` with `@Dev`. The row shows up to 20 top-ranked titles, using normal Jellyfin cards for library titles and JE's Seerr cards for off-library titles, including JE's poster and request controls. If JE is unavailable, only library titles appear. Disable the custom endpoint row above to avoid duplicates.
 
 ## Build and test
 

@@ -10,6 +10,7 @@ Build a Jellyfin plugin that periodically computes personalized movie and series
 ### Functional Requirements
 - Recalculate each user's recommendations in a Jellyfin scheduled task; let administrators configure its trigger cadence through Jellyfin's Scheduled Tasks controls and allow manual runs.
 - Use a hybrid ranking that combines similarity to watched titles with available completion, recency, and rating signals; ratings are optional.
+- Limit the optional KefinTweaks mixed recommendation strip to 20 cards.
 - Use favorited titles as positive preference signals and let administrators adjust the favorite similarity boost through the plugin's configuration page.
 - Let administrators adjust recommendation signal weights and the recent-history similarity boost through the plugin's configuration page.
 - Exclude titles already watched by that user and deduplicate candidates.
@@ -18,7 +19,7 @@ Build a Jellyfin plugin that periodically computes personalized movie and series
 - If JE is absent, unavailable, unconfigured, or a user is not linked, retain library-only results and keep the view usable.
 - Scope history, cached results, and API responses to the authenticated Jellyfin user; never accept an arbitrary user ID from the frontend as authorization.
 - Expose a Jellyfin item-list API compatible with KefinTweaks custom home-screen sections, returning only the authenticated user's visible in-library recommendations in standard Jellyfin DTO format.
-- Offer an optional KefinTweaks home-screen integration that renders the full cached recommendation list, including off-library Seerr cards with JE poster and request actions when JE is available.
+- Offer an optional KefinTweaks home-screen integration that renders the top 20 from the cached recommendation list, including off-library Seerr cards with JE poster and request actions when JE is available.
 
 ### Scope
 **In scope:** Jellyfin scheduled refresh, per-user hybrid ranking, server-side cached results, an authenticated API and embedded view, optional JE/Seerr candidate and request integration, and an opt-in KefinTweaks JavaScript Injector integration.
@@ -170,3 +171,11 @@ Favorited movies and series inform personalized similarity scoring, and administ
 - Carry Jellyfin's per-user favorite flag into recommendation titles and include unwatched favorites as preference history.
 - Apply a bounded favorite-history similarity boost without treating the favorite itself as a new recommendation.
 - Expose the boost in the plugin settings and test watched/unwatched favorites, custom values, defaults, and non-favorite behavior.
+
+### ✓ Step 11: Fix the mixed recommendation strip output
+The KefinTweaks strip shows no more than 20 recommendations, with working local artwork and eligible off-library Seerr cards.
+
+- Limit the injected strip to 20 ranked recommendations.
+- Provide a fallback artwork URL for local Jellyfin cards when DTO image data is missing.
+- Diagnose and fix the JE-backed scheduled candidate flow so eligible Seerr recommendations reach the mixed list, preserving safe library-only fallback.
+- Add regression coverage for the visible limit, local poster URLs, and Seerr candidate availability/fallback.

@@ -1,3 +1,4 @@
+using System.Text;
 using Jellyfin.Plugin.WatchRecommendations.Model;
 
 namespace Jellyfin.Plugin.WatchRecommendations.Services;
@@ -20,10 +21,13 @@ public sealed class RecommendationRanker
         var rankingWeights = (weights ?? RecommendationWeights.Default).Sanitize();
         var history = profile.History ?? new List<RecommendationTitle>();
         var historyIdentities = history
-            .Select(GetIdentity)
+            .SelectMany(GetIdentities)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var candidates = profile.Candidates
-            .Where(item => !item.IsStarted && !item.IsWatched && !historyIdentities.Contains(GetIdentity(item)))
+            .Where(item => !item.IsStarted
+                && !item.IsWatched
+                && !GetIdentities(item).Any(historyIdentities.Contains)
+                && !history.Any(seed => HasSameTitle(seed, item)))
             .GroupBy(GetIdentity, StringComparer.OrdinalIgnoreCase)
             .Select(group => group
                 .OrderByDescending(item => item.IsInLibrary)
@@ -52,6 +56,53 @@ public sealed class RecommendationRanker
         }
 
         return $"{item.MediaType}:jellyfin:{item.Id}";
+    }
+
+    private static IEnumerable<string> GetIdentities(RecommendationTitle item)
+    {
+        if (TryGetProviderId(item, "Tmdb", out var tmdbId))
+        {
+            yield return $"{item.MediaType}:tmdb:{tmdbId}";
+        }
+
+        if (TryGetProviderId(item, "Imdb", out var imdbId))
+        {
+            yield return $"{item.MediaType}:imdb:{imdbId}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.Id))
+        {
+            yield return $"{item.MediaType}:jellyfin:{item.Id.Trim()}";
+        }
+    }
+
+    private static bool HasSameTitle(RecommendationTitle left, RecommendationTitle right)
+    {
+        if (!string.Equals(left.MediaType, right.MediaType, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var leftName = NormalizeTitle(left.Name);
+        if (leftName.Length == 0 || !string.Equals(leftName, NormalizeTitle(right.Name), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return !left.PremiereDate.HasValue
+            || !right.PremiereDate.HasValue
+            || left.PremiereDate.Value.Year == right.PremiereDate.Value.Year;
+    }
+
+    private static string NormalizeTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return string.Empty;
+        }
+
+        var normalized = title.Normalize(NormalizationForm.FormKC);
+        return string.Concat(normalized.Where(char.IsLetterOrDigit)).ToUpperInvariant();
     }
 
     private static double Score(

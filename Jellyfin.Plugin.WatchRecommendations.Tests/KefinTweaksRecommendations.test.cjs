@@ -17,6 +17,7 @@ class FakeElement {
         this.classList = {
             values: new Set(),
             add: value => this.classList.values.add(value),
+            remove: value => this.classList.values.delete(value),
             contains: value => this.classList.values.has(value),
             toggle: (value, force) => {
                 const enabled = force ?? !this.classList.values.has(value);
@@ -95,6 +96,14 @@ class FakeElement {
         this.attributes[name] = value;
     }
 
+    getAttribute(name) {
+        return this.attributes[name] ?? null;
+    }
+
+    removeAttribute(name) {
+        delete this.attributes[name];
+    }
+
     addEventListener(name, listener) {
         this.listeners[name] = listener;
     }
@@ -113,7 +122,9 @@ class FakeElement {
             ? element.className.split(/\s+/).includes('wr-ktw-track')
             : selector === '[data-wr-ktw-id="watch-recommendations-kefintweaks"]'
                 ? element.dataset.wrKtwId === 'watch-recommendations-kefintweaks'
-                : false;
+                : selector === '.cardImageContainer' || selector === '.cardImageIcon'
+                    ? element.className.split(/\s+/).includes(selector.slice(1))
+                    : false;
         const stack = [...this.children];
         while (stack.length) {
             const element = stack.shift();
@@ -199,6 +210,7 @@ function createBrowserHarness({
     const deferredRequests = [];
     let requestBatch = 0;
     let requestCount = 0;
+    const requestedUrls = [];
     const infos = [];
     const warnings = [];
     const deferredExternalDetails = [];
@@ -206,6 +218,8 @@ function createBrowserHarness({
     let currentTime = Date.now();
     let externalDetailsFailures = 0;
     const recommendationId = 'c0d99bc7664544f6b8f2f47d8829c9b0';
+    const localCardBuilds = [];
+    const registeredLazyImageRoots = [];
     const recommendations = [{
         score: 0.9,
         item: {
@@ -251,6 +265,10 @@ function createBrowserHarness({
                     jeCardsCreated++;
                     const card = new FakeElement('div');
                     card.dataset.cardId = String(item.id);
+                    const imageContainer = new FakeElement('div');
+                    imageContainer.className = 'cardImageContainer jellyseerr-poster-image';
+                    imageContainer.dataset.jePoster = 'https://image.tmdb.org/t/p/w400/external.jpg';
+                    card.appendChild(imageContainer);
                     return card;
                 };
             }
@@ -268,7 +286,9 @@ function createBrowserHarness({
         ApiClient: {
             getCurrentUserId: () => 'user-id',
             getUrl: path => `/${path}`,
+            getImageUrl: (id, type, options) => `https://jellyfin.example/Items/${id}/Images/${type}?maxWidth=${options.maxWidth}`,
             getJSON: url => {
+                requestedUrls.push(url);
                 const result = url.includes('/items') ? { Items: libraryItems } : { recommendations: recommendationResults };
                 const currentBatch = requestBatch;
                 requestCount++;
@@ -279,11 +299,19 @@ function createBrowserHarness({
             }
         },
         cardBuilder: {
-            buildCard: item => {
+            buildCard: (item, overflowCard, cardFormat) => {
+                localCardBuilds.push({ overflowCard, cardFormat });
                 const card = new FakeElement('div');
                 card.dataset.cardId = String(item?.Id);
+                const imageContainer = new FakeElement('a');
+                imageContainer.className = 'cardImageContainer defaultCardBackground coveredImage';
+                const icon = new FakeElement('span');
+                icon.className = 'cardImageIcon';
+                imageContainer.appendChild(icon);
+                card.appendChild(imageContainer);
                 return card;
-            }
+            },
+            registerLazyImagesIn: element => registeredLazyImageRoots.push(element)
         },
         setTimeout: callback => {
             timers.push(callback);
@@ -311,8 +339,11 @@ function createBrowserHarness({
         deferredRequests,
         intervals,
         requestCount: () => requestCount,
+        requestedUrls: () => requestedUrls,
         jeEnsureCalls: () => jeEnsureCalls,
         jeCardsCreated: () => jeCardsCreated,
+        localCardBuilds: () => localCardBuilds,
+        registeredLazyImageRoots: () => registeredLazyImageRoots,
         infos: () => infos,
         warnings: () => warnings,
         deferredExternalDetails,
@@ -607,6 +638,65 @@ test('renders local recommendations while Seerr cards are still loading, then pr
     assert.equal(track.childElementCount, 20, 'all local and external cards should eventually appear');
     assert.deepEqual(track.children.map(card => card.dataset.cardId), recommendationResults.map(result =>
         result.item.isInLibrary ? result.item.id : result.item.providerIds.Tmdb));
+});
+
+test('limits the strip to 20 cards and fills missing local poster URLs', async () => {
+    const recommendationResults = Array.from({ length: 30 }, (_, index) =>
+        recommendation(`local-${index}`, 'Movie', { inLibrary: true, score: 1 - index / 100 }));
+    const libraryItems = recommendationResults.map(result => ({
+        Id: result.item.id,
+        Type: 'Movie',
+        Name: result.item.name
+    }));
+    const harness = createBrowserHarness({ recommendationsFixture: recommendationResults, libraryItemsFixture: libraryItems });
+    const body = new FakeElement('body');
+    body.isDocumentBody = true;
+    const container = new FakeElement('div');
+    body.appendChild(container);
+    harness.document.container = container;
+    harness.document.body = body;
+    harness.document.readyState = 'interactive';
+    harness.startSecondBatch();
+    harness.document.dispatch('DOMContentLoaded');
+    harness.flushTimers();
+    await settleBrowserTasks();
+
+    const section = container.querySelector('[data-wr-ktw-id="watch-recommendations-kefintweaks"]');
+    const track = section?.querySelector('.wr-ktw-track');
+    assert.ok(track);
+    assert.equal(track.childElementCount, 20);
+    assert.ok(harness.requestedUrls().some(url => url.includes('/recommendations/items?limit=20')));
+    const imageContainer = track.firstElementChild.querySelector('.cardImageContainer');
+    assert.equal(imageContainer.getAttribute('data-src'), 'https://jellyfin.example/Items/local-0/Images/Primary?maxWidth=420');
+    assert.match(imageContainer.style.backgroundImage, /Items\/local-0\/Images\/Primary/);
+    assert.equal(imageContainer.classList.contains('defaultCardBackground'), false);
+    assert.equal(imageContainer.querySelector('.cardImageIcon'), null);
+});
+
+test('builds local cards at JE overflow size and registers their lazy posters', async () => {
+    const harness = createBrowserHarness({ includeExternal: true });
+    const body = new FakeElement('body');
+    body.isDocumentBody = true;
+    const container = new FakeElement('div');
+    body.appendChild(container);
+    harness.document.container = container;
+    harness.document.body = body;
+    harness.document.readyState = 'interactive';
+    harness.startSecondBatch();
+    harness.document.dispatch('DOMContentLoaded');
+    harness.flushTimers();
+    await settleBrowserTasks();
+
+    const section = container.querySelector('[data-wr-ktw-id="watch-recommendations-kefintweaks"]');
+    const track = section?.querySelector('.wr-ktw-track');
+    assert.ok(track);
+    assert.deepEqual(harness.localCardBuilds()[0], { overflowCard: true, cardFormat: 'portrait' });
+    assert.ok(harness.registeredLazyImageRoots().some(element => element.className.includes('wr-ktw-track')));
+    const externalCard = track.children.find(card => card.dataset.cardId === '777');
+    assert.equal(
+        externalCard.querySelector('.cardImageContainer').style.backgroundImage,
+        'url("https://image.tmdb.org/t/p/w400/external.jpg")'
+    );
 });
 
 test('preserves ranked mixed order and resolves library recommendations to DTOs', () => {
