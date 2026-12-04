@@ -104,6 +104,85 @@ public class RecommendationRankerTests
     }
 
     [Fact]
+    public void GivesRecentlyWatchedHistoryAnAdditionalSimilarityBoost()
+    {
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var weights = new RecommendationWeights
+        {
+            SimilarityWeight = 1,
+            RatingWeight = 0,
+            RecencyWeight = 0,
+            InLibraryBoost = 0
+        };
+
+        double ScoreFor(DateTime? lastPlayedUtc)
+        {
+            var profile = new RecommendationProfile
+            {
+                History =
+                [
+                    new RecommendationTitle
+                    {
+                        MediaType = "Movie",
+                        Genres = ["Action"],
+                        Completion = 1,
+                        LastPlayedUtc = lastPlayedUtc
+                    }
+                ],
+                Candidates = [Candidate("match", "Movie", ["Action", "Drama"], isInLibrary: false)]
+            };
+
+            return new RecommendationRanker().Rank(profile, nowUtc: now, weights: weights).Single().Score;
+        }
+
+        var recentScore = ScoreFor(now);
+        Assert.Equal(0.40625, recentScore, precision: 10);
+        Assert.True(recentScore > ScoreFor(now.AddDays(-365)));
+        Assert.Equal(0.1625, ScoreFor(null), precision: 10);
+    }
+
+    [Fact]
+    public void UsesConfiguredRecentHistoryBoostAndDecay()
+    {
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        double ScoreFor(DateTime lastPlayedUtc, double boost, int decayDays)
+        {
+            var profile = new RecommendationProfile
+            {
+                History =
+                [
+                    new RecommendationTitle
+                    {
+                        MediaType = "Movie",
+                        Genres = ["Action"],
+                        Completion = 1,
+                        LastPlayedUtc = lastPlayedUtc
+                    }
+                ],
+                Candidates = [Candidate("match", "Movie", ["Action", "Drama"], isInLibrary: false)]
+            };
+            var weights = new RecommendationWeights
+            {
+                SimilarityWeight = 1,
+                RatingWeight = 0,
+                RecencyWeight = 0,
+                InLibraryBoost = 0,
+                RecentHistoryBoost = boost,
+                RecentHistoryBoostDecayDays = decayDays
+            };
+
+            return new RecommendationRanker().Rank(profile, nowUtc: now, weights: weights).Single().Score;
+        }
+
+        Assert.Equal(0.4875, ScoreFor(now, 0.5, 30), precision: 10);
+        var expectedThirtyDayScore = 0.325 * Math.Exp(-30d / 730) * (1 + (0.5 * Math.Exp(-1)));
+        Assert.Equal(expectedThirtyDayScore, ScoreFor(now.AddDays(-30), 0.5, 30), precision: 10);
+        Assert.True(ScoreFor(now.AddDays(-30), 0.5, 180) > expectedThirtyDayScore);
+        Assert.Equal(0.40625, ScoreFor(now, 0.25, 180), precision: 10);
+    }
+
+    [Fact]
     public void UsesConfiguredWeightsAndSanitizesInvalidValues()
     {
         var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -143,15 +222,26 @@ public class RecommendationRankerTests
             SimilarityWeight = double.NaN,
             RatingWeight = -1,
             RecencyWeight = 2,
-            InLibraryBoost = double.PositiveInfinity
+            InLibraryBoost = double.PositiveInfinity,
+            RecentHistoryBoost = 2,
+            RecentHistoryBoostDecayDays = 0
         }.Sanitize();
 
         Assert.Equal(0.75, sanitized.SimilarityWeight);
         Assert.Equal(0, sanitized.RatingWeight);
         Assert.Equal(1, sanitized.RecencyWeight);
         Assert.Equal(0.03, sanitized.InLibraryBoost);
+        Assert.Equal(1, sanitized.RecentHistoryBoost);
+        Assert.Equal(1, sanitized.RecentHistoryBoostDecayDays);
         Assert.All(new RecommendationRanker().Rank(profile, nowUtc: now, weights: sanitized),
             result => Assert.True(double.IsFinite(result.Score)));
+    }
+
+    [Fact]
+    public void SanitizesRecentHistoryDecayUpperBoundAndInvalidValues()
+    {
+        Assert.Equal(3650, new RecommendationWeights { RecentHistoryBoostDecayDays = 5000 }.Sanitize().RecentHistoryBoostDecayDays);
+        Assert.Equal(1, new RecommendationWeights { RecentHistoryBoostDecayDays = -10 }.Sanitize().RecentHistoryBoostDecayDays);
     }
 
     [Fact]
@@ -163,6 +253,8 @@ public class RecommendationRankerTests
         Assert.Equal(RecommendationWeights.Default.RatingWeight, configuration.RatingWeight);
         Assert.Equal(RecommendationWeights.Default.RecencyWeight, configuration.RecencyWeight);
         Assert.Equal(RecommendationWeights.Default.InLibraryBoost, configuration.InLibraryBoost);
+        Assert.Equal(RecommendationWeights.Default.RecentHistoryBoost, configuration.RecentHistoryBoost);
+        Assert.Equal(RecommendationWeights.Default.RecentHistoryBoostDecayDays, configuration.RecentHistoryBoostDecayDays);
     }
 
     [Fact]

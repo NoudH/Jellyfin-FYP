@@ -22,7 +22,9 @@ public sealed class PluginRecommendationWeightsProvider : IRecommendationWeights
             SimilarityWeight = configuration.SimilarityWeight,
             RatingWeight = configuration.RatingWeight,
             RecencyWeight = configuration.RecencyWeight,
-            InLibraryBoost = configuration.InLibraryBoost
+            InLibraryBoost = configuration.InLibraryBoost,
+            RecentHistoryBoost = configuration.RecentHistoryBoost,
+            RecentHistoryBoostDecayDays = configuration.RecentHistoryBoostDecayDays
         }.Sanitize();
     }
 }

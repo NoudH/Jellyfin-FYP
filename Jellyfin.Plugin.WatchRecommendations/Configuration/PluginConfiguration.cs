@@ -11,4 +11,8 @@ public class PluginConfiguration : BasePluginConfiguration
     public double RecencyWeight { get; set; } = 0.10;
 
     public double InLibraryBoost { get; set; } = 0.03;
+
+    public double RecentHistoryBoost { get; set; } = 0.25;
+
+    public int RecentHistoryBoostDecayDays { get; set; } = 180;
 }

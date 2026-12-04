@@ -25,6 +25,16 @@
             <input class="emby-input" id="inLibraryBoost" type="number" min="0" max="100" step="1" required />
             <div class="fieldDescription">A small score bonus for titles already available in Jellyfin.</div>
           </div>
+          <div class="inputContainer">
+            <label class="inputLabel" for="recentHistoryBoost">Recently watched similarity boost (%)</label>
+            <input class="emby-input" id="recentHistoryBoost" type="number" min="0" max="100" step="1" required />
+            <div class="fieldDescription">How much more recent viewing can increase similarity to a recommendation.</div>
+          </div>
+          <div class="inputContainer">
+            <label class="inputLabel" for="recentHistoryBoostDecayDays">Recently watched boost duration (days)</label>
+            <input class="emby-input" id="recentHistoryBoostDecayDays" type="number" min="1" max="3650" step="1" required />
+            <div class="fieldDescription">How quickly the extra boost fades. Use a smaller number for a faster fade.</div>
+          </div>
           <button class="emby-button raised button-submit" type="submit">Save</button>
           <p class="wr-settings-status" aria-live="polite"></p>
         </form>
@@ -42,15 +52,18 @@
 (function () {
   const pluginId = '2e8de290-51e4-4a2d-b148-73f43e48a72a';
   const fields = [
-    { id: 'similarityWeight', property: 'SimilarityWeight', fallback: 75 },
-    { id: 'ratingWeight', property: 'RatingWeight', fallback: 15 },
-    { id: 'recencyWeight', property: 'RecencyWeight', fallback: 10 },
-    { id: 'inLibraryBoost', property: 'InLibraryBoost', fallback: 3 }
+    { id: 'similarityWeight', property: 'SimilarityWeight', fallback: 75, scale: 100, min: 0, max: 100 },
+    { id: 'ratingWeight', property: 'RatingWeight', fallback: 15, scale: 100, min: 0, max: 100 },
+    { id: 'recencyWeight', property: 'RecencyWeight', fallback: 10, scale: 100, min: 0, max: 100 },
+    { id: 'inLibraryBoost', property: 'InLibraryBoost', fallback: 3, scale: 100, min: 0, max: 100 },
+    { id: 'recentHistoryBoost', property: 'RecentHistoryBoost', fallback: 25, scale: 100, min: 0, max: 100 },
+    { id: 'recentHistoryBoostDecayDays', property: 'RecentHistoryBoostDecayDays', fallback: 180, scale: 1, min: 1, max: 3650, integer: true }
   ];
 
-  function boundedPercent(value, fallback) {
+  function boundedValue(value, field) {
     const number = Number(value);
-    return Number.isFinite(number) ? Math.min(100, Math.max(0, number)) : fallback;
+    const bounded = Number.isFinite(number) ? Math.min(field.max, Math.max(field.min, number)) : field.fallback;
+    return field.integer ? Math.round(bounded) : bounded;
   }
 
   function initializePage() {
@@ -66,8 +79,8 @@
       fields.forEach(field => {
         const camelCaseProperty = field.property[0].toLowerCase() + field.property.slice(1);
         const value = Number(configuration?.[field.property] ?? configuration?.[camelCaseProperty]);
-        const percent = Number.isFinite(value) ? value * 100 : field.fallback;
-        page.querySelector(`#${field.id}`).value = boundedPercent(percent, field.fallback);
+        const displayValue = Number.isFinite(value) ? value * field.scale : field.fallback;
+        page.querySelector(`#${field.id}`).value = boundedValue(displayValue, field);
       });
     }
 
@@ -94,9 +107,9 @@
         const configuration = await ApiClient.getPluginConfiguration(pluginId);
         fields.forEach(field => {
           const input = page.querySelector(`#${field.id}`);
-          const percent = boundedPercent(input.value, field.fallback);
-          input.value = percent;
-          configuration[field.property] = percent / 100;
+          const value = boundedValue(input.value, field);
+          input.value = value;
+          configuration[field.property] = value / field.scale;
         });
         await ApiClient.updatePluginConfiguration(pluginId, configuration);
         status.textContent = 'Saved. The next scheduled rebuild will use these settings.';
