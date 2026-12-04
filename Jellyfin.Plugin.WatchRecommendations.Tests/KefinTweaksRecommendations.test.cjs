@@ -623,6 +623,19 @@ test('preserves ranked mixed order and resolves library recommendations to DTOs'
     assert.equal(entries[1].libraryItem, localDto);
 });
 
+test('matches local recommendations when recommendation and DTO GUID formats differ', () => {
+    const compactId = 'c0d99bc7664544f6b8f2f47d8829c9b0';
+    const localDto = { Id: 'c0d99bc7-6645-44f6-b8f2-f47d8829c9b0', Type: 'Movie' };
+
+    const entries = buildRecommendationEntries([
+        recommendation(compactId, 'Movie', { inLibrary: true })
+    ], [localDto], false);
+
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].libraryItem, localDto);
+    assert.equal(entries[0].isInLibrary, true);
+});
+
 test('adapts external recommendations to Jellyfin Enhanced Seerr card data', () => {
     const cardItem = toJellyseerrCardItem({
         item: { name: 'A Local Name', overview: 'A short overview' },

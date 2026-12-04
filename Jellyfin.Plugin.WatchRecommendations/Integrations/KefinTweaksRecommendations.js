@@ -47,6 +47,14 @@
         return Number.isSafeInteger(tmdbId) && tmdbId > 0 ? tmdbId : null;
     }
 
+    function normalizeItemId(id) {
+        if (id == null || id === '') return null;
+
+        const value = String(id).toLowerCase();
+        const compactGuid = value.replace(/[-{}]/g, '');
+        return /^[0-9a-f]{32}$/.test(compactGuid) ? compactGuid : value;
+    }
+
     function buildRecommendationEntries(recommendations, libraryItems, includeExternal) {
         const byId = new Map();
         const byProviderId = new Map();
@@ -55,8 +63,8 @@
             const mediaType = normalizeMediaType(libraryItem);
             if (!mediaType) continue;
 
-            const id = read(libraryItem, 'id', 'Id');
-            if (id) byId.set(String(id).toLowerCase(), libraryItem);
+            const id = normalizeItemId(read(libraryItem, 'id', 'Id'));
+            if (id) byId.set(id, libraryItem);
             const identity = getProviderIdentity(libraryItem, mediaType);
             if (identity && !identity.includes(':jellyfin:')) byProviderId.set(identity, libraryItem);
         }
@@ -70,9 +78,9 @@
             const mediaType = normalizeMediaType(item);
             if (!mediaType) continue;
 
-            const id = read(item, 'id', 'Id');
+            const id = normalizeItemId(read(item, 'id', 'Id'));
             const providerIdentity = getProviderIdentity(item, mediaType);
-            const localItem = (id ? byId.get(String(id).toLowerCase()) : null)
+            const localItem = (id ? byId.get(id) : null)
                 || (providerIdentity ? byProviderId.get(providerIdentity) : null);
             const isInLibrary = Boolean(localItem);
             const libraryFlag = read(item, 'isInLibrary', 'IsInLibrary');
