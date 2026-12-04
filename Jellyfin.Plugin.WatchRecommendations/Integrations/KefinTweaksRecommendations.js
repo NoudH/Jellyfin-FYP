@@ -182,7 +182,7 @@
 
     const helpers = { attachScrollButtons, buildRecommendationEntries, getTmdbId, normalizeMediaType, toJellyseerrCardItem };
     if (typeof module === 'object' && module.exports) module.exports = helpers;
-    if (!root.document || !root.document.body) return;
+    if (!root.document) return;
     if (root.__watchRecommendationsKefinTweaksLoaded) return;
     root.__watchRecommendationsKefinTweaksLoaded = true;
 
@@ -192,6 +192,9 @@
     let activeContainer = null;
     let activeUserId = null;
     let lastLoadedAt = 0;
+    let lastLoadSucceeded = false;
+    let retryAfter = 0;
+    let activeLoad = null;
 
     function currentUserId() {
         try {
@@ -203,6 +206,42 @@
 
     function currentJeApi() {
         return root.JellyfinEnhanced?.jellyseerrAPI || null;
+    }
+
+    function getJellyseerrCardFactory(je) {
+        const publicUi = je?.jellyseerrUI;
+        if (typeof publicUi?.createJellyseerrCard === 'function') {
+            return { owner: publicUi, create: publicUi.createJellyseerrCard };
+        }
+
+        const internalUi = je?.internals?.jellyseerrUi;
+        if (typeof internalUi?.createJellyseerrCard === 'function') {
+            return { owner: internalUi, create: internalUi.createJellyseerrCard };
+        }
+
+        return null;
+    }
+
+    async function ensureJellyseerrCardFactory(je) {
+        let factory = getJellyseerrCardFactory(je);
+        if (factory) return factory;
+        if (typeof je?.loader?.ensure !== 'function') {
+            console.warn('Watch Recommendations: JE does not expose its component loader');
+            return null;
+        }
+
+        try {
+            await je.loader.ensure(['seerr']);
+        } catch (error) {
+            console.warn('Watch Recommendations: failed to load JE Seerr cards', error);
+            return null;
+        }
+
+        factory = getJellyseerrCardFactory(je);
+        if (!factory) {
+            console.warn('Watch Recommendations: JE Seerr cards loaded without exposing a card factory');
+        }
+        return factory;
     }
 
     function isCurrent(version, userId, container) {
@@ -281,44 +320,49 @@
         }
     }
 
-    async function buildExternalCard(entry, version, userId, container) {
-        const je = root.JellyfinEnhanced;
+    async function buildExternalCard(entry, version, userId, container, cardFactory) {
         const jeApi = currentJeApi();
-        const createCard = je?.jellyseerrUI?.createJellyseerrCard;
         const getDetails = entry.mediaType === 'movie' ? jeApi?.fetchMovieDetails : jeApi?.fetchTvShowDetails;
-        if (typeof createCard !== 'function' || typeof getDetails !== 'function') return null;
+        if (!cardFactory || typeof getDetails !== 'function') return null;
 
         try {
             const details = await getDetails.call(jeApi, entry.tmdbId);
             if (!isCurrent(version, userId, container)) return null;
             const cardItem = toJellyseerrCardItem(entry, details);
-            return cardItem ? createCard.call(je.jellyseerrUI, cardItem, true, true) : null;
+            return cardItem ? cardFactory.create.call(cardFactory.owner, cardItem, true, true) : null;
         } catch (error) {
             console.warn('Watch Recommendations: failed to build a Seerr card', error);
             return null;
         }
     }
 
-    async function buildEntryCard(entry, version, userId, container) {
+    async function buildEntryCard(entry, version, userId, container, cardFactory) {
         if (!isCurrent(version, userId, container)) return null;
         return entry.isInLibrary
             ? buildLocalCard(entry)
-            : buildExternalCard(entry, version, userId, container);
+            : buildExternalCard(entry, version, userId, container, cardFactory);
     }
 
     async function loadRecommendations(container, userId, force = false) {
         if (!container || !userId || !root.ApiClient?.getJSON || !root.ApiClient?.getUrl) return;
-        if (!force && activeContainer === container && activeUserId === userId && Date.now() - lastLoadedAt < REFRESH_INTERVAL_MS) return;
+        const sameContext = activeContainer === container && activeUserId === userId;
+        if (!force && sameContext && lastLoadSucceeded && Date.now() - lastLoadedAt < REFRESH_INTERVAL_MS) return;
+        if (!force && sameContext && Date.now() < retryAfter) return;
+        if (activeLoad?.container === container && activeLoad.userId === userId) return;
 
         if (activeUserId && activeUserId !== userId) {
             requestVersion++;
             removeRecommendationSection(activeContainer);
             lastLoadedAt = 0;
+            lastLoadSucceeded = false;
+            retryAfter = 0;
         }
         activeContainer = container;
         activeUserId = userId;
-        lastLoadedAt = Date.now();
+        lastLoadSucceeded = false;
+        retryAfter = 0;
         const version = ++requestVersion;
+        activeLoad = { container, userId, version };
 
         try {
             const itemsUrl = new URL(root.ApiClient.getUrl('WatchRecommendations/recommendations/items'), root.location.origin);
@@ -351,15 +395,18 @@
                 return item && !read(item, 'isInLibrary', 'IsInLibrary');
             });
             let jeReady = false;
+            let jeCardFactory = null;
+            const je = root.JellyfinEnhanced;
             const jeApi = currentJeApi();
-            const jeCards = root.JellyfinEnhanced?.jellyseerrUI;
             if (hasExternal
-                && typeof jeCards?.createJellyseerrCard === 'function'
                 && typeof jeApi?.checkUserStatus === 'function'
                 && typeof jeApi?.requestMedia === 'function') {
                 try {
                     const status = await jeApi.checkUserStatus();
-                    jeReady = status?.active === true && status?.userFound === true;
+                    if (status?.active === true && status?.userFound === true) {
+                        jeCardFactory = await ensureJellyseerrCardFactory(je);
+                        jeReady = !!jeCardFactory;
+                    }
                 } catch (_) {
                     jeReady = false;
                 }
@@ -369,6 +416,8 @@
             const entries = buildRecommendationEntries(recommendations, libraryItems, jeReady);
             if (!entries.length) {
                 removeRecommendationSection(container);
+                lastLoadSucceeded = true;
+                lastLoadedAt = Date.now();
                 return;
             }
 
@@ -378,16 +427,24 @@
             for (let index = 0; index < entries.length; index += 4) {
                 if (!isCurrent(version, userId, container)) return;
                 const cards = await Promise.all(entries.slice(index, index + 4)
-                    .map(entry => buildEntryCard(entry, version, userId, container)));
+                    .map(entry => buildEntryCard(entry, version, userId, container, jeCardFactory)));
                 if (!isCurrent(version, userId, container)) return;
                 cards.filter(Boolean).forEach(card => track.appendChild(card));
                 section._wrScrollControls?.update();
             }
 
             if (!track.childElementCount) removeRecommendationSection(container);
+            lastLoadSucceeded = true;
+            lastLoadedAt = Date.now();
         } catch (error) {
             if (!isCurrent(version, userId, container)) return;
+            retryAfter = Date.now() + 30 * 1000;
             console.warn('Watch Recommendations: failed to load KefinTweaks row', error);
+        } finally {
+            if (activeLoad?.version === version) {
+                activeLoad = null;
+                if (!lastLoadSucceeded && retryAfter === 0) lastLoadedAt = 0;
+            }
         }
     }
 
@@ -418,6 +475,14 @@
     }
 
     function initialize() {
+        if (!root.document.body) {
+            if (root.document.readyState === 'loading') {
+                root.document.addEventListener('DOMContentLoaded', initialize, { once: true });
+            } else {
+                root.setTimeout(initialize, 50);
+            }
+            return;
+        }
         addStyles();
         if (root.MutationObserver) {
             observer = new root.MutationObserver(scheduleSync);

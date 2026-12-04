@@ -1,5 +1,8 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const { attachScrollButtons, buildRecommendationEntries, toJellyseerrCardItem } = require('../Jellyfin.Plugin.WatchRecommendations/Integrations/KefinTweaksRecommendations.js');
 
 class FakeElement {
@@ -8,6 +11,9 @@ class FakeElement {
         this.children = [];
         this.attributes = {};
         this.listeners = {};
+        this.dataset = {};
+        this.style = {};
+        this._className = '';
         this.classList = {
             values: new Set(),
             add: value => this.classList.values.add(value),
@@ -21,10 +27,59 @@ class FakeElement {
         };
     }
 
+    get className() {
+        return [...this.classList.values].join(' ');
+    }
+
+    set className(value) {
+        this.classList.values.clear();
+        String(value).split(/\s+/).filter(Boolean).forEach(name => this.classList.values.add(name));
+    }
+
+    get isConnected() {
+        let current = this;
+        while (current) {
+            if (current.isDocumentBody) return true;
+            current = current.parentElement;
+        }
+        return false;
+    }
+
+    get childElementCount() {
+        return this.children.length;
+    }
+
+    get firstElementChild() {
+        return this.children[0] || null;
+    }
+
     appendChild(child) {
+        child.parentElement?.removeChild(child);
         this.children.push(child);
         child.parentElement = this;
         return child;
+    }
+
+    append(...children) {
+        children.forEach(child => this.appendChild(child));
+    }
+
+    removeChild(child) {
+        const index = this.children.indexOf(child);
+        if (index >= 0) {
+            this.children.splice(index, 1);
+            child.parentElement = null;
+        }
+        return child;
+    }
+
+    remove() {
+        this.parentElement?.removeChild(this);
+    }
+
+    replaceChildren(...children) {
+        [...this.children].forEach(child => this.removeChild(child));
+        children.forEach(child => this.appendChild(child));
     }
 
     setAttribute(name, value) {
@@ -43,6 +98,187 @@ class FakeElement {
         this.scrollLeft += left;
         this.listeners.scroll?.();
     }
+
+    querySelector(selector) {
+        const matches = element => selector === '.wr-ktw-track'
+            ? element.className.split(/\s+/).includes('wr-ktw-track')
+            : selector === '[data-wr-ktw-id="watch-recommendations-kefintweaks"]'
+                ? element.dataset.wrKtwId === 'watch-recommendations-kefintweaks'
+                : false;
+        const stack = [...this.children];
+        while (stack.length) {
+            const element = stack.shift();
+            if (matches(element)) return element;
+            stack.push(...element.children);
+        }
+        return null;
+    }
+
+    closest(selector) {
+        return selector === '.libraryPage:not(.hide) .homeSectionsContainer' && this.isConnected
+            ? this
+            : null;
+    }
+}
+
+class FakeDocument {
+    constructor() {
+        this.readyState = 'loading';
+        this.body = null;
+        this.head = new FakeElement('head');
+        this.listeners = {};
+        this.container = null;
+    }
+
+    createElement(tagName) {
+        return new FakeElement(tagName);
+    }
+
+    addEventListener(name, listener) {
+        this.listeners[name] = listener;
+    }
+
+    dispatch(name) {
+        const listener = this.listeners[name];
+        delete this.listeners[name];
+        listener?.();
+    }
+
+    querySelector(selector) {
+        return selector === '.libraryPage:not(.hide) .homeSectionsContainer'
+            && this.container?.isConnected
+            ? this.container
+            : null;
+    }
+
+    getElementById(id) {
+        return [this.head, this.body].filter(Boolean).find(element => {
+            if (element.id === id) return true;
+            const stack = [...element.children];
+            while (stack.length) {
+                const child = stack.shift();
+                if (child.id === id) return true;
+                stack.push(...child.children);
+            }
+            return false;
+        }) ? this.findById(id) : null;
+    }
+
+    findById(id) {
+        const stack = [this.head, this.body].filter(Boolean);
+        while (stack.length) {
+            const element = stack.shift();
+            if (element.id === id) return element;
+            stack.push(...element.children);
+        }
+        return null;
+    }
+}
+
+function createBrowserHarness({ includeExternal = false, failSeerrLoad = false } = {}) {
+    const document = new FakeDocument();
+    const timers = [];
+    const intervals = [];
+    const deferredRequests = [];
+    let requestBatch = 0;
+    let requestCount = 0;
+    const warnings = [];
+    const recommendationId = 'c0d99bc7664544f6b8f2f47d8829c9b0';
+    const recommendations = [{
+        score: 0.9,
+        item: {
+            id: recommendationId,
+            mediaType: 'Movie',
+            name: 'Local movie',
+            isInLibrary: true,
+            isWatched: false,
+            isStarted: false,
+            providerIds: {}
+        }
+    }];
+    if (includeExternal) recommendations.push(recommendation('external-id', 'Movie', { tmdbId: 777 }));
+    const libraryItems = [{ Id: recommendationId, Type: 'Movie', Name: 'Local movie' }];
+    let jeEnsureCalls = 0;
+    let jeCardsCreated = 0;
+    const jellyfinEnhanced = includeExternal ? {
+        jellyseerrAPI: {
+            checkUserStatus: async () => ({ active: true, userFound: true }),
+            requestMedia: async () => {},
+            fetchMovieDetails: async () => ({ title: 'External movie', posterPath: '/external.jpg' })
+        },
+        internals: { jellyseerrUi: {} },
+        loader: {
+            ensure: async group => {
+                assert.equal(group.length, 1);
+                assert.equal(group[0], 'seerr');
+                jeEnsureCalls++;
+                if (failSeerrLoad) throw new Error('JE Seerr module unavailable');
+                jellyfinEnhanced.internals.jellyseerrUi.createJellyseerrCard = () => {
+                    jeCardsCreated++;
+                    return new FakeElement('div');
+                };
+            }
+        }
+    } : undefined;
+    const window = {
+        document,
+        location: { origin: 'https://jellyfin.example' },
+        URL,
+        console: { warn: (...args) => warnings.push(args) },
+        ApiClient: {
+            getCurrentUserId: () => 'user-id',
+            getUrl: path => `/${path}`,
+            getJSON: url => {
+                const result = url.includes('/items') ? { Items: libraryItems } : { recommendations };
+                const currentBatch = requestBatch;
+                requestCount++;
+                if (currentBatch === 0) {
+                    return new Promise(resolve => deferredRequests.push({ resolve, result }));
+                }
+                return Promise.resolve(result);
+            }
+        },
+        cardBuilder: { buildCard: () => new FakeElement('div') },
+        setTimeout: callback => {
+            timers.push(callback);
+            return timers.length;
+        },
+        clearTimeout: () => {},
+        setInterval: callback => {
+            intervals.push(callback);
+            return intervals.length;
+        },
+        addEventListener: () => {},
+        MutationObserver: class {
+            observe() {}
+        }
+    };
+    if (jellyfinEnhanced) window.JellyfinEnhanced = jellyfinEnhanced;
+    window.window = window;
+    window.globalThis = window;
+
+    const script = fs.readFileSync(path.join(__dirname, '../Jellyfin.Plugin.WatchRecommendations/Integrations/KefinTweaksRecommendations.js'), 'utf8');
+    vm.runInNewContext(script, window);
+
+    return {
+        document,
+        deferredRequests,
+        intervals,
+        requestCount: () => requestCount,
+        jeEnsureCalls: () => jeEnsureCalls,
+        jeCardsCreated: () => jeCardsCreated,
+        warnings: () => warnings,
+        startSecondBatch() {
+            requestBatch = 1;
+        },
+        flushTimers() {
+            while (timers.length) timers.shift()();
+        }
+    };
+}
+
+async function settleBrowserTasks() {
+    await new Promise(resolve => setImmediate(resolve));
 }
 
 function recommendation(id, mediaType, { inLibrary = false, tmdbId, watched = false, started = false, score = 0 } = {}) {
@@ -88,6 +324,78 @@ test('adds Jellyfin scroll arrows that track and control horizontal scrolling', 
     controls.update();
     assert.equal(controls.element.classList.contains('hide'), true);
     controls.disconnect();
+});
+
+test('waits for Jellyfin DOM readiness and retries a stale home-screen render', async () => {
+    const harness = createBrowserHarness();
+    const body = new FakeElement('body');
+    body.isDocumentBody = true;
+    const container = new FakeElement('div');
+    body.appendChild(container);
+    harness.document.container = container;
+
+    harness.document.body = body;
+    harness.document.readyState = 'interactive';
+    harness.document.dispatch('DOMContentLoaded');
+    harness.flushTimers();
+    assert.equal(harness.requestCount(), 2);
+
+    body.removeChild(container);
+    harness.deferredRequests.forEach(request => request.resolve(request.result));
+    await settleBrowserTasks();
+    body.appendChild(container);
+    harness.startSecondBatch();
+    harness.intervals.forEach(sync => sync());
+    await settleBrowserTasks();
+
+    const section = container.querySelector('[data-wr-ktw-id="watch-recommendations-kefintweaks"]');
+    assert.ok(section, 'the integration should mount after a stale first response');
+    assert.equal(section.querySelector('.wr-ktw-track').childElementCount, 1);
+});
+
+test('loads JE Seerr cards on the home screen before rendering external recommendations', async () => {
+    const harness = createBrowserHarness({ includeExternal: true });
+    const body = new FakeElement('body');
+    body.isDocumentBody = true;
+    const container = new FakeElement('div');
+    body.appendChild(container);
+    harness.document.container = container;
+    harness.document.body = body;
+    harness.document.readyState = 'interactive';
+    harness.startSecondBatch();
+    harness.document.dispatch('DOMContentLoaded');
+    harness.flushTimers();
+    await settleBrowserTasks();
+
+    const section = container.querySelector('[data-wr-ktw-id="watch-recommendations-kefintweaks"]');
+    const track = section?.querySelector('.wr-ktw-track');
+    assert.ok(section, 'the recommendations section should be created');
+    assert.equal(harness.jeEnsureCalls(), 1, 'JE should load its lazy Seerr card module');
+    assert.equal(harness.jeCardsCreated(), 1, 'the JE card factory should render the external title');
+    assert.equal(track.childElementCount, 2, 'local and Seerr cards should appear together');
+});
+
+test('keeps local cards when JE cannot load its Seerr card module', async () => {
+    const harness = createBrowserHarness({ includeExternal: true, failSeerrLoad: true });
+    const body = new FakeElement('body');
+    body.isDocumentBody = true;
+    const container = new FakeElement('div');
+    body.appendChild(container);
+    harness.document.container = container;
+    harness.document.body = body;
+    harness.document.readyState = 'interactive';
+    harness.startSecondBatch();
+    harness.document.dispatch('DOMContentLoaded');
+    harness.flushTimers();
+    await settleBrowserTasks();
+
+    const section = container.querySelector('[data-wr-ktw-id="watch-recommendations-kefintweaks"]');
+    const track = section?.querySelector('.wr-ktw-track');
+    assert.ok(section, 'local recommendations should still render');
+    assert.equal(harness.jeEnsureCalls(), 1);
+    assert.equal(harness.jeCardsCreated(), 0);
+    assert.equal(track.childElementCount, 1);
+    assert.equal(harness.warnings().length, 1);
 });
 
 test('preserves ranked mixed order and resolves library recommendations to DTOs', () => {
