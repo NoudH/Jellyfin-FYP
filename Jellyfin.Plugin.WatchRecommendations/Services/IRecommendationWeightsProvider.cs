@@ -24,6 +24,7 @@ public sealed class PluginRecommendationWeightsProvider : IRecommendationWeights
             RecencyWeight = configuration.RecencyWeight,
             InLibraryBoost = configuration.InLibraryBoost,
             RecentHistoryBoost = configuration.RecentHistoryBoost,
+            FavoriteHistoryBoost = configuration.FavoriteHistoryBoost,
             RecentHistoryBoostDecayDays = configuration.RecentHistoryBoostDecayDays
         }.Sanitize();
     }

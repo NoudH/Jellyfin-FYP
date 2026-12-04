@@ -636,6 +636,18 @@ test('matches local recommendations when recommendation and DTO GUID formats dif
     assert.equal(entries[0].isInLibrary, true);
 });
 
+test('uses the Jellyfin item Type when DTO MediaType is the generic Video media type', () => {
+    const itemId = 'c0d99bc7664544f6b8f2f47d8829c9b0';
+    const localDto = { Id: itemId, Type: 'Movie', MediaType: 'Video' };
+
+    const entries = buildRecommendationEntries([
+        recommendation(itemId, 'Movie', { inLibrary: true })
+    ], [localDto], false);
+
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].libraryItem, localDto);
+});
+
 test('adapts external recommendations to Jellyfin Enhanced Seerr card data', () => {
     const cardItem = toJellyseerrCardItem({
         item: { name: 'A Local Name', overview: 'A short overview' },

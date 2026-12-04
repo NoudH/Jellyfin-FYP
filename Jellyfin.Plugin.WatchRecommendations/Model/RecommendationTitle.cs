@@ -30,6 +30,8 @@ public sealed class RecommendationTitle
 
     public bool IsInLibrary { get; set; }
 
+    public bool IsFavorite { get; set; }
+
     public bool IsStarted { get; set; }
 
     public bool IsWatched { get; set; }

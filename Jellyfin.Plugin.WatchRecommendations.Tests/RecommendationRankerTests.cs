@@ -183,6 +183,68 @@ public class RecommendationRankerTests
     }
 
     [Fact]
+    public void FavoriteHistoryBoostImprovesSimilarRecommendationsAndExcludesTheFavoriteItself()
+    {
+        var favorite = Candidate("favorite", "Series", ["Mystery"]);
+        favorite.IsFavorite = true;
+        var profile = new RecommendationProfile
+        {
+            History =
+            [
+                favorite,
+                Candidate("ordinary-history", "Movie", ["Comedy"], isStarted: true)
+            ],
+            Candidates =
+            [
+                favorite,
+                Candidate("favorite-match", "Movie", ["Mystery"]),
+                Candidate("ordinary-match", "Movie", ["Comedy"])
+            ]
+        };
+        var weights = new RecommendationWeights
+        {
+            SimilarityWeight = 1,
+            RatingWeight = 0,
+            RecencyWeight = 0,
+            InLibraryBoost = 0,
+            RecentHistoryBoost = 0
+        };
+
+        var ranked = new RecommendationRanker().Rank(profile, weights: weights);
+
+        Assert.Equal(new[] { "favorite-match", "ordinary-match" }, ranked.Select(result => result.Item.Id));
+        Assert.Equal(ranked[1].Score * 1.5, ranked[0].Score, precision: 10);
+        Assert.DoesNotContain(ranked, result => result.Item.Id == "favorite");
+
+        var noFavoriteBoost = new RecommendationRanker().Rank(profile, weights: weights with { FavoriteHistoryBoost = 0 });
+        Assert.Equal(noFavoriteBoost.Single(result => result.Item.Id == "favorite-match").Score,
+            noFavoriteBoost.Single(result => result.Item.Id == "ordinary-match").Score);
+    }
+
+    [Fact]
+    public void UsesCustomFavoriteBoostValue()
+    {
+        var profile = new RecommendationProfile
+        {
+            History = [new RecommendationTitle { MediaType = "Movie", Genres = ["Drama"], IsFavorite = true }],
+            Candidates = [Candidate("match", "Movie", ["Drama"], isInLibrary: false)]
+        };
+        var weights = new RecommendationWeights
+        {
+            SimilarityWeight = 1,
+            RatingWeight = 0,
+            RecencyWeight = 0,
+            InLibraryBoost = 0,
+            RecentHistoryBoost = 0,
+            FavoriteHistoryBoost = 0.2
+        };
+
+        var score = new RecommendationRanker().Rank(profile, weights: weights).Single().Score;
+
+        Assert.Equal(0.234, score, precision: 10);
+    }
+
+    [Fact]
     public void UsesConfiguredWeightsAndSanitizesInvalidValues()
     {
         var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -224,6 +286,7 @@ public class RecommendationRankerTests
             RecencyWeight = 2,
             InLibraryBoost = double.PositiveInfinity,
             RecentHistoryBoost = 2,
+            FavoriteHistoryBoost = 2,
             RecentHistoryBoostDecayDays = 0
         }.Sanitize();
 
@@ -232,6 +295,7 @@ public class RecommendationRankerTests
         Assert.Equal(1, sanitized.RecencyWeight);
         Assert.Equal(0.03, sanitized.InLibraryBoost);
         Assert.Equal(1, sanitized.RecentHistoryBoost);
+        Assert.Equal(1, sanitized.FavoriteHistoryBoost);
         Assert.Equal(1, sanitized.RecentHistoryBoostDecayDays);
         Assert.All(new RecommendationRanker().Rank(profile, nowUtc: now, weights: sanitized),
             result => Assert.True(double.IsFinite(result.Score)));
@@ -254,6 +318,7 @@ public class RecommendationRankerTests
         Assert.Equal(RecommendationWeights.Default.RecencyWeight, configuration.RecencyWeight);
         Assert.Equal(RecommendationWeights.Default.InLibraryBoost, configuration.InLibraryBoost);
         Assert.Equal(RecommendationWeights.Default.RecentHistoryBoost, configuration.RecentHistoryBoost);
+        Assert.Equal(RecommendationWeights.Default.FavoriteHistoryBoost, configuration.FavoriteHistoryBoost);
         Assert.Equal(RecommendationWeights.Default.RecentHistoryBoostDecayDays, configuration.RecentHistoryBoostDecayDays);
     }
 

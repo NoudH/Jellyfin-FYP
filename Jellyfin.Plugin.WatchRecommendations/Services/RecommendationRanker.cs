@@ -64,7 +64,8 @@ public sealed class RecommendationRanker
             ? 0
             : history.Max(seed => MetadataSimilarity(candidate, seed)
                 * HistoryWeight(seed, now)
-                * RecentHistoryBoostMultiplier(seed, now, weights));
+                * RecentHistoryBoostMultiplier(seed, now, weights)
+                * FavoriteHistoryBoostMultiplier(seed, weights));
 
         var rating = candidate.CommunityRating ?? candidate.UserRating;
         var hasRating = rating.HasValue;
@@ -142,6 +143,9 @@ public sealed class RecommendationRanker
         var ageDays = Math.Max(0, (now - item.LastPlayedUtc.Value.ToUniversalTime()).TotalDays);
         return 1 + (weights.RecentHistoryBoost * Math.Exp(-ageDays / weights.RecentHistoryBoostDecayDays));
     }
+
+    private static double FavoriteHistoryBoostMultiplier(RecommendationTitle item, RecommendationWeights weights) =>
+        item.IsFavorite ? 1 + weights.FavoriteHistoryBoost : 1;
 
     private static bool TryGetProviderId(RecommendationTitle item, string provider, out string value)
     {

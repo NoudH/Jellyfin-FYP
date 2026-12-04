@@ -9,7 +9,7 @@
     <div class="content-primary">
       <section class="wr-settings">
         <h1>Watch Recommendations</h1>
-        <p>Choose how much each signal affects recommendations. Available signals are normalized automatically, so the weights do not need to add up to 100%.</p>
+        <p>Choose how much each signal and boost affects recommendations. Signal weights are normalized automatically, so they do not need to add up to 100%.</p>
         <form class="wr-settings-form">
           <div class="inputContainer">
             <label class="inputLabel" for="similarityWeight">Watched-title similarity (%)</label>
@@ -32,10 +32,15 @@
             <div class="fieldDescription">A small score bonus for titles already available in Jellyfin.</div>
           </div>
           <div class="inputContainer">
+            <label class="inputLabel" for="favoriteHistoryBoost">Favorite similarity boost (%)</label>
+            <input class="emby-input" id="favoriteHistoryBoost" type="number" min="0" max="100" step="1" required />
+            <div class="fieldDescription">How strongly titles you favorited influence similar recommendations.</div>
+          </div>
+          <div class="inputContainer">
             <label class="inputLabel" for="recentHistoryBoost">Recently watched similarity boost (%)</label>
             <input class="emby-input" id="recentHistoryBoost" type="number" min="0" max="100" step="1" required />
             <div class="fieldDescription">How much more recent viewing can increase similarity to a recommendation.</div>
-          </div>
+          </div>          
           <div class="inputContainer">
             <label class="inputLabel" for="recentHistoryBoostDecayDays">Recently watched boost duration (days)</label>
             <input class="emby-input" id="recentHistoryBoostDecayDays" type="number" min="1" max="3650" step="1" required />
@@ -56,6 +61,7 @@
         { id: 'recencyWeight', property: 'RecencyWeight', fallback: 10, scale: 100, min: 0, max: 100 },
         { id: 'inLibraryBoost', property: 'InLibraryBoost', fallback: 3, scale: 100, min: 0, max: 100 },
         { id: 'recentHistoryBoost', property: 'RecentHistoryBoost', fallback: 25, scale: 100, min: 0, max: 100 },
+        { id: 'favoriteHistoryBoost', property: 'FavoriteHistoryBoost', fallback: 50, scale: 100, min: 0, max: 100 },
         { id: 'recentHistoryBoostDecayDays', property: 'RecentHistoryBoostDecayDays', fallback: 180, scale: 1, min: 1, max: 3650, integer: true }
       ];
 

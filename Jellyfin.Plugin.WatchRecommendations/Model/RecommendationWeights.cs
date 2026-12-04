@@ -14,6 +14,8 @@ public sealed record RecommendationWeights
 
     public double RecentHistoryBoost { get; init; } = 0.25;
 
+    public double FavoriteHistoryBoost { get; init; } = 0.5;
+
     public int RecentHistoryBoostDecayDays { get; init; } = 180;
 
     public RecommendationWeights Sanitize() => this with
@@ -23,6 +25,7 @@ public sealed record RecommendationWeights
         RecencyWeight = Normalize(RecencyWeight, Default.RecencyWeight),
         InLibraryBoost = Normalize(InLibraryBoost, Default.InLibraryBoost),
         RecentHistoryBoost = Normalize(RecentHistoryBoost, Default.RecentHistoryBoost),
+        FavoriteHistoryBoost = Normalize(FavoriteHistoryBoost, Default.FavoriteHistoryBoost),
         RecentHistoryBoostDecayDays = Math.Clamp(RecentHistoryBoostDecayDays, 1, 3650)
     };
 

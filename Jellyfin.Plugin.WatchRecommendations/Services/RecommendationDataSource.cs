@@ -73,12 +73,14 @@ public sealed class RecommendationDataSource : IRecommendationDataSource
                 var completion = userData?.Played == true
                     ? 1
                     : runtimeTicks > 0 ? Math.Clamp((double)positionTicks / runtimeTicks, 0, 1) : 0;
-                var title = CreateTitle(movie, userData?.Rating, completion, userData?.LastPlayedDate, started, userData?.Played == true);
-                if (started)
+                var isFavorite = userData?.IsFavorite == true;
+                var title = CreateTitle(movie, userData?.Rating, completion, userData?.LastPlayedDate, isFavorite, started, userData?.Played == true);
+                if (started || isFavorite)
                 {
                     history.Add(title);
                 }
-                else
+
+                if (!started)
                 {
                     candidates.Add(title);
                 }
@@ -135,12 +137,14 @@ public sealed class RecommendationDataSource : IRecommendationDataSource
                 || userData?.Played == true
                 || (userData?.PlaybackPositionTicks ?? 0) > 0;
             lastPlayed ??= userData?.LastPlayedDate;
-            var seriesTitle = CreateTitle(series, userData?.Rating, seriesCompletion, lastPlayed, seriesStarted, seriesWatched);
-            if (seriesStarted)
+            var isSeriesFavorite = userData?.IsFavorite == true;
+            var seriesTitle = CreateTitle(series, userData?.Rating, seriesCompletion, lastPlayed, isSeriesFavorite, seriesStarted, seriesWatched);
+            if (seriesStarted || isSeriesFavorite)
             {
                 history.Add(seriesTitle);
             }
-            else
+
+            if (!seriesStarted)
             {
                 candidates.Add(seriesTitle);
             }
@@ -154,6 +158,7 @@ public sealed class RecommendationDataSource : IRecommendationDataSource
         double? userRating,
         double completion,
         DateTime? lastPlayed,
+        bool isFavorite,
         bool isStarted,
         bool isWatched) =>
         new()
@@ -174,6 +179,7 @@ public sealed class RecommendationDataSource : IRecommendationDataSource
             Completion = completion,
             LastPlayedUtc = lastPlayed,
             IsInLibrary = true,
+            IsFavorite = isFavorite,
             IsStarted = isStarted,
             IsWatched = isWatched
         };

@@ -1,12 +1,12 @@
 # Jellyfin Watch Recommendations
 
-A Jellyfin plugin that creates personalized movie and series recommendations from each user's viewing history. Anime represented in Jellyfin as series is included.
+A Jellyfin plugin that creates personalized movie and series recommendations from each user's viewing history and favorites. Anime represented in Jellyfin as series is included.
 
 ## Features
 
-- Calculates recommendations separately for each Jellyfin user using watched or started movies and series as viewing history.
-- Recommends unwatched titles using viewing history and ratings when available.
-- Lets administrators tune similarity, rating, recency, in-library preference, and the boost for recently watched titles from the plugin settings page.
+- Calculates recommendations separately for each Jellyfin user using watched or started movies and series, plus favorites, as preference history.
+- Recommends unwatched titles using viewing history, favorites, and ratings when available.
+- Lets administrators tune similarity, rating, recency, in-library preference, and the boosts for recently watched and favorited titles from the plugin settings page.
 - Refreshes each user's recommendations on a schedule and keeps the previous list if a refresh fails.
 - Optionally adds off-library movie and series candidates from Seerr when Jellyfin Enhanced (JE) is installed, Seerr is enabled and configured in JE, and the Jellyfin user is linked and eligible.
 - Uses JE in the web client for off-library posters and request actions. If JE or its Seerr integration is unavailable, recommendations continue with titles from the Jellyfin library.
@@ -29,7 +29,7 @@ After the corresponding workflow has published a build, add one of these manifes
 
 The **Rebuild Watch Recommendations** task runs every 24 hours by default. In Jellyfin's **Dashboard → Scheduled Tasks**, change how often it runs or start it manually. A failed refresh keeps the previous list.
 
-Adjust the ranking percentages and how quickly recent viewing affects similarity from **Dashboard → Plugins → Watch Recommendations**. The signal weights do not need to total 100%; unavailable signals are ignored and the remaining weights are normalized. Changes apply on the next scheduled rebuild.
+Adjust the ranking percentages, favorite boost, and how quickly recent viewing affects similarity from **Dashboard → Plugins → Watch Recommendations**. The signal weights do not need to total 100%; unavailable signals are ignored and the remaining weights are normalized. Changes apply on the next scheduled rebuild.
 
 The **Recommended** view shows the latest list. Use **Reload** to refresh it; this does not start the scheduled task. After installing, wait for the first scheduled run.
 

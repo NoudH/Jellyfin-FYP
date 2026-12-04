@@ -18,7 +18,7 @@
     }
 
     function normalizeMediaType(item) {
-        const type = String(read(item, 'mediaType', 'MediaType') ?? read(item, 'type', 'Type') ?? '').toLowerCase();
+        const type = String(read(item, 'type', 'Type') || read(item, 'mediaType', 'MediaType') || '').toLowerCase();
         if (type === 'movie' || type === 'movies') return 'movie';
         if (type === 'series' || type === 'tv' || type === 'show' || type === 'shows') return 'tv';
         return null;

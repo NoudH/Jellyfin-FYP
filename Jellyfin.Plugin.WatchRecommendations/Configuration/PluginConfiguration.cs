@@ -14,5 +14,7 @@ public class PluginConfiguration : BasePluginConfiguration
 
     public double RecentHistoryBoost { get; set; } = 0.25;
 
+    public double FavoriteHistoryBoost { get; set; } = 0.5;
+
     public int RecentHistoryBoostDecayDays { get; set; } = 180;
 }

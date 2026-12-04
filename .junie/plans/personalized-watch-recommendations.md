@@ -10,6 +10,7 @@ Build a Jellyfin plugin that periodically computes personalized movie and series
 ### Functional Requirements
 - Recalculate each user's recommendations in a Jellyfin scheduled task; let administrators configure its trigger cadence through Jellyfin's Scheduled Tasks controls and allow manual runs.
 - Use a hybrid ranking that combines similarity to watched titles with available completion, recency, and rating signals; ratings are optional.
+- Use favorited titles as positive preference signals and let administrators adjust the favorite similarity boost through the plugin's configuration page.
 - Let administrators adjust recommendation signal weights and the recent-history similarity boost through the plugin's configuration page.
 - Exclude titles already watched by that user and deduplicate candidates.
 - Without an available JE Seerr integration, rank only unwatched items in that user's Jellyfin library.
@@ -38,7 +39,8 @@ The root contains `Jellyfin-FYP.sln` but no plugin implementation. The read-only
 ### Key Decisions
 - Move history retrieval, candidate generation, scoring, and refresh orchestration to plugin server services. An `IScheduledTask` implementation processes users independently and uses Jellyfin's scheduled-task trigger settings so administrators can configure cadence and run it manually.
 - Compute a hybrid score from watched-title metadata similarity and available user signals (completion, recency, ratings); use unwatched local movies and series as the baseline candidate set.
-- Store administrator-configurable ranking weights and recent-history boost/decay settings in plugin configuration; validate them before scoring and retain sensible defaults.
+- Include favorited titles as preference history, including unwatched favorites, and apply a bounded configurable boost to their metadata similarity.
+- Store administrator-configurable ranking weights and recent/favorite-history boost settings in plugin configuration; validate them before scoring and retain sensible defaults.
 - Store computed results per Jellyfin user in a plugin-owned cache, persisted under Jellyfin's plugin data path and held in memory for API reads. Replace a user's cache only after a successful refresh so a partial failure does not erase the last usable results.
 - Add an authenticated recommendations API that derives the user ID from the Jellyfin request identity, returns only that user's cached results, and exposes refresh metadata. The browser only fetches and renders the response; it does not rank or load watch history.
 - For optional off-library candidates, isolate the scheduled-task Seerr proxy behind a server-side provider that is enabled only when JE is installed and uses JE's existing Seerr configuration and per-user linkage; keep JE's browser API for poster rendering and request submission. Do not add a separate Seerr configuration or credentials. If JE is unavailable, unconfigured, or cannot be accessed safely, retain local-only cached recommendations.
@@ -79,6 +81,7 @@ JE's Seerr proxy actions are authenticated controller routes, not a documented c
 - Build the plugin and solution; verify the scheduled task, controller endpoint, and embedded view are registered and packaged.
 - Use deterministic fixtures to test hybrid scoring, optional ratings, mixed movies/series, duplicate provider IDs, and watched-item exclusion.
 - Verify configured ranking weights and recent-history boost/decay affect ordering, defaults are preserved, and invalid or zero-total values are handled safely.
+- Verify favorites affect similarity ordering, favorite boost defaults and custom values are respected, and favorite titles are excluded from duplicate recommendations.
 - Exercise per-user refresh/cache behavior, persisted cache reload, cancellation/failure handling, and endpoint authorization with multiple Jellyfin users.
 - Mock the JE provider states: plugin absent, Seerr disabled/unlinked, server-side call succeeds, and call fails; verify request handoff remains optional in the UI.
 - Validate the optional KefinTweaks script's user scoping, mixed item ordering, duplicate-row prevention, graceful JE fallback, and JE poster/request calls.
@@ -160,3 +163,10 @@ Administrators can tune how strongly recently watched titles influence similarit
 - Confirm how watch-history recency currently affects similarity scoring.
 - Expose bounded boost strength and decay duration in the plugin configuration page and use the saved values in ranking.
 - Add deterministic tests for defaults, custom boost/decay, bounds, and the settings-page save flow.
+
+### ✓ Step 10: Boost recommendations related to favorites
+Favorited movies and series inform personalized similarity scoring, and administrators can adjust how strongly those titles influence results.
+
+- Carry Jellyfin's per-user favorite flag into recommendation titles and include unwatched favorites as preference history.
+- Apply a bounded favorite-history similarity boost without treating the favorite itself as a new recommendation.
+- Expose the boost in the plugin settings and test watched/unwatched favorites, custom values, defaults, and non-favorite behavior.
