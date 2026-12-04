@@ -28,6 +28,11 @@ test('uses a full HTML document with its inline script inside the Jellyfin page 
     assert.ok(script);
 });
 
+test('builds setting selectors without template interpolation syntax', () => {
+    assert.doesNotMatch(script, /querySelector\(`#\$\{field\.id\}`\)/);
+    assert.equal((script.match(/querySelector\('#' \+ field\.id\)/g) ?? []).length, 2);
+});
+
 function runPage(getPluginConfiguration, updatePluginConfiguration = async () => {}) {
     const inputs = Object.fromEntries(fieldIds.map(id => {
         let value = '';

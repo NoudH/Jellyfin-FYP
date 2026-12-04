@@ -77,7 +77,7 @@
           const camelCaseProperty = field.property[0].toLowerCase() + field.property.slice(1);
           const value = Number(configuration?.[field.property] ?? configuration?.[camelCaseProperty]);
           const displayValue = Number.isFinite(value) ? value * field.scale : field.fallback;
-          page.querySelector(`#${field.id}`).value = boundedValue(displayValue, field);
+          page.querySelector('#' + field.id).value = boundedValue(displayValue, field);
         });
       }
 
@@ -103,7 +103,7 @@
         try {
           const configuration = await ApiClient.getPluginConfiguration(pluginId);
           fields.forEach(field => {
-            const input = page.querySelector(`#${field.id}`);
+            const input = page.querySelector('#' + field.id);
             const value = boundedValue(input.value, field);
             input.value = value;
             configuration[field.property] = value / field.scale;
